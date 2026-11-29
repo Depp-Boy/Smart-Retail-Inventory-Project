@@ -113,10 +113,12 @@ export function AuthProvider({ children }) {
       return { success: true, user: authUser };
     } catch (err) {
       setLoading(false);
-      // Clean error presentation: normal login failures display the exact backend error without seed-demo fallback
       return {
         success: false,
-        error: err.detail || err.message || 'Invalid email or password.',
+        error:
+          err.message === 'Failed to fetch' || (err.name === 'TypeError' && err.message?.includes('fetch'))
+            ? 'Backend server is unreachable. Please verify that the backend is running on http://127.0.0.1:8000.'
+            : err.detail || err.message || 'Invalid email or password.',
       };
     }
   }, []);

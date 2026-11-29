@@ -21,6 +21,7 @@ export default function LoginPage() {
   const [form, setForm] = useState({ email: '', password: '', remember: false });
   const [errors, setErrors] = useState({});
   const [serverError, setServerError] = useState('');
+  const [activeDemoRole, setActiveDemoRole] = useState(null);
 
   const handleChange = (e) => {
     const { name, value, type, checked } = e.target;
@@ -38,11 +39,16 @@ export default function LoginPage() {
 
   const handleDemoLogin = async (demo) => {
     setServerError('');
-    const result = await login(demo.email, 'demo123', demo.role);
-    if (result.success) {
-      redirectByRole(result.user.role);
-    } else {
-      setServerError(result.error || 'Failed to sign in to demo account.');
+    setActiveDemoRole(demo.role);
+    try {
+      const result = await login(demo.email, 'demo123');
+      if (result.success) {
+        redirectByRole(result.user.role);
+      } else {
+        setServerError(result.error || 'Failed to sign in to demo account.');
+      }
+    } finally {
+      setActiveDemoRole(null);
     }
   };
 
@@ -147,18 +153,32 @@ export default function LoginPage() {
 
         {/* Demo quick-login */}
         <div className="mt-6">
-          <p className="text-center text-xs text-slate-500 mb-3">Quick demo — click to log in instantly</p>
-          <div className="grid grid-cols-3 gap-2">
-            {DEMO_ACCOUNTS.map((d) => (
-              <button
-                key={d.role}
-                onClick={() => handleDemoLogin(d)}
-                disabled={loading}
-                className="bg-white/10 hover:bg-white/20 text-white text-xs font-medium px-3 py-2.5 rounded-xl border border-white/20 transition-colors text-center leading-snug"
-              >
-                {d.label}
-              </button>
-            ))}
+          <p className="text-center text-xs text-slate-400 mb-3 font-medium">Quick demo — click to log in instantly</p>
+          <div className="grid grid-cols-2 gap-2.5">
+            {DEMO_ACCOUNTS.map((d) => {
+              const isThisLoading = loading && activeDemoRole === d.role;
+              return (
+                <button
+                  key={d.role}
+                  type="button"
+                  onClick={() => handleDemoLogin(d)}
+                  disabled={loading}
+                  className="flex items-center justify-center gap-2 bg-white/10 hover:bg-white/20 active:bg-white/30 text-white text-xs font-medium px-3 py-2.5 rounded-xl border border-white/20 transition-all text-center leading-snug shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {isThisLoading ? (
+                    <>
+                      <svg className="animate-spin h-3.5 w-3.5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                        <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                        <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                      </svg>
+                      <span>Signing in...</span>
+                    </>
+                  ) : (
+                    <span>{d.label}</span>
+                  )}
+                </button>
+              );
+            })}
           </div>
         </div>
 
