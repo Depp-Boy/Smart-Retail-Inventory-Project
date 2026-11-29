@@ -72,8 +72,9 @@ export function PasswordInput({ label, error, hint, className = '', required, id
   );
 }
 
-export function Select({ label, error, hint, className = '', required, id, children, ...props }) {
+export function Select({ label, error, hint, helperText, className = '', required, id, children, options, ...props }) {
   const inputId = id || label?.toLowerCase().replace(/\s+/g, '-');
+  const displayHint = hint || helperText;
   return (
     <div className="space-y-1">
       {label && (
@@ -91,10 +92,16 @@ export function Select({ label, error, hint, className = '', required, id, child
         ].filter(Boolean).join(' ')}
         {...props}
       >
-        {children}
+        {options
+          ? options.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))
+          : children}
       </select>
       {error && <p className="text-xs text-red-600">{error}</p>}
-      {hint && !error && <p className="text-xs text-gray-500">{hint}</p>}
+      {displayHint && !error && <p className="text-xs text-gray-500">{displayHint}</p>}
     </div>
   );
 }

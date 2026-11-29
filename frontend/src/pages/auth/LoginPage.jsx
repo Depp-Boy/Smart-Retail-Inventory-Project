@@ -8,6 +8,7 @@ import { useAuth } from '../../context/AuthContext';
 import { validateLoginForm } from '../../utils/validators';
 
 const DEMO_ACCOUNTS = [
+  { label: 'System Admin',      email: 'admin@demo.com',   role: 'admin' },
   { label: 'Shop Owner',        email: 'shop@demo.com',    role: 'shop' },
   { label: 'Warehouse Manager', email: 'manager@demo.com', role: 'warehouse' },
   { label: 'Warehouse Worker',  email: 'worker@demo.com',  role: 'worker' },
@@ -28,7 +29,8 @@ export default function LoginPage() {
   };
 
   const redirectByRole = (role) => {
-    if (role === 'shop') navigate('/shop/dashboard');
+    if (role === 'admin') navigate('/admin/dashboard');
+    else if (role === 'shop') navigate('/shop/dashboard');
     else if (role === 'warehouse') navigate('/warehouse/dashboard');
     else if (role === 'worker') navigate('/worker/dashboard');
     else navigate('/');

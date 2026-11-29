@@ -13,6 +13,7 @@ export default function Sidebar({ navItems = [], role = 'shop', userName = 'User
     shop:      'Shop Owner',
     warehouse: 'Warehouse Manager',
     worker:    'Warehouse Worker',
+    admin:     'System Administrator',
   };
   const roleLabel = roleLabels[role] || 'User';
 

@@ -32,7 +32,7 @@ export default function ProtectedRoute({ children, allowedRoles = [] }) {
       shop: '/shop/dashboard',
       warehouse: '/warehouse/dashboard',
       worker: '/worker/dashboard',
-      admin: '/shop/dashboard',
+      admin: '/admin/dashboard',
     };
     const redirect = dashboards[user?.role] || '/login';
     return <Navigate to={redirect} replace />;

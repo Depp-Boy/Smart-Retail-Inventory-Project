@@ -96,6 +96,8 @@ export const locationsApi = {
   listWarehouses: (params) => get('/locations/warehouses', params),
   listShops: (params) => get('/locations/shops', params),
   getById: (id) => get(`/locations/${id}`),
+  create: (payload) => post('/locations', payload),
+  update: (id, payload) => put(`/locations/${id}`, payload),
 };
 
 // ─── Warehouses ───────────────────────────────────────────────────────────────
@@ -213,6 +215,27 @@ export const alertsApi = {
   dismiss: (id) => patch(`/alerts/${id}/dismiss`, {}),
 };
 
+// ─── Users (Admin) ────────────────────────────────────────────────────────────
+export const usersApi = {
+  list: (params) => get('/users', params),
+  getById: (id) => get(`/users/${id}`),
+  create: (payload) => post('/users', payload),
+  update: (id, payload) => put(`/users/${id}`, payload),
+};
+
+// ─── Audit (MongoDB) ──────────────────────────────────────────────────────────
+export const auditApi = {
+  list: (params) => get('/audit', params),
+  health: () => get('/audit/health'),
+};
+
+// ─── System Health ────────────────────────────────────────────────────────────
+export const healthApi = {
+  getHealth: () => get('/health'),
+  getDbHealth: () => get('/health/db'),
+  getAuditHealth: () => get('/audit/health'),
+};
+
 // ─── Default export (namespace object) ───────────────────────────────────────
 const api = {
   auth: authApi,
@@ -228,6 +251,9 @@ const api = {
   workers: workersApi,
   forecasts: forecastsApi,
   alerts: alertsApi,
+  users: usersApi,
+  audit: auditApi,
+  health: healthApi,
 };
 
 export default api;

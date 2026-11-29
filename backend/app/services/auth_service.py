@@ -158,6 +158,14 @@ class AuthService:
         Idempotent: creates demo accounts and sample locations if they do not already exist.
         Strictly for development environment. Never called in production.
         """
+        from app.core.config import get_settings
+        settings = get_settings()
+        if settings.is_production:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Demo seeding is strictly disabled in production environments.",
+            )
+
         from app.models.location import Location
         from app.models.shop_warehouse import ShopWarehouse
         from app.models.product import Product
@@ -233,6 +241,19 @@ class AuthService:
             )
             db.add(worker)
             created_users.append("worker@demo.com")
+
+        # 5b. Create demo admin
+        if not repo.get_by_email("admin@demo.com"):
+            admin_user = User(
+                name="System Administrator",
+                email="admin@demo.com",
+                password_hash=hash_password("demo123"),
+                role="ADMIN",
+                location_id=None,
+                phone="+91 99999 88888",
+            )
+            db.add(admin_user)
+            created_users.append("admin@demo.com")
 
         # 6. Ensure Shop-Warehouse association exists
         link = db.query(ShopWarehouse).filter(
