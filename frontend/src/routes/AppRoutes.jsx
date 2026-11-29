@@ -46,6 +46,7 @@ import WarehouseRequests from '../pages/warehouse/WarehouseRequests';
 import WarehouseOrders from '../pages/warehouse/WarehouseOrders';
 import WarehouseAllocations from '../pages/warehouse/WarehouseAllocations';
 import WarehouseDispatch from '../pages/warehouse/WarehouseDispatch';
+import WarehouseTransfers from '../pages/warehouse/WarehouseTransfers';
 import WarehouseWorkers from '../pages/warehouse/WarehouseWorkers';
 import WarehouseAnalytics from '../pages/warehouse/WarehouseAnalytics';
 import WarehouseNotifications from '../pages/warehouse/WarehouseNotifications';
@@ -147,6 +148,7 @@ export default function AppRoutes() {
         <Route path="orders"        element={<WarehouseOrders />} />
         <Route path="allocations"   element={<WarehouseAllocations />} />
         <Route path="dispatch"      element={<WarehouseDispatch />} />
+        <Route path="transfers"     element={<WarehouseTransfers />} />
         <Route path="workers"       element={<WarehouseWorkers />} />
         <Route path="analytics"     element={<WarehouseAnalytics />} />
         <Route path="notifications" element={<WarehouseNotifications />} />

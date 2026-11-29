@@ -77,8 +77,8 @@ export const authApi = {
   getMe: () =>
     get('/auth/me'),
 
-  updateProfile: (name, phone) =>
-    put('/auth/profile', { name, phone }),
+  updateProfile: (nameOrPayload, phone) =>
+    put('/auth/profile', typeof nameOrPayload === 'object' && nameOrPayload !== null ? nameOrPayload : { name: nameOrPayload, phone }),
 
   changePassword: (current_password, new_password) =>
     post('/auth/change-password', { current_password, new_password }),
@@ -199,12 +199,27 @@ export const workersApi = {
 export const forecastsApi = {
   list: (params) => get('/forecasts', params),
   generate: (payload) => post('/forecasts/generate', payload),
-  getReorderRecommendation: (shopId, productId, period) =>
+  getReorderRecommendation: (shopId, productId, period, historyDays = 30) =>
     get('/forecasts/reorder-recommendation', {
       shop_id: shopId,
       product_id: productId,
       period,
+      history_days: historyDays,
     }),
+  getStockHealth: (shopId, productId, historyDays = 30) =>
+    get('/forecasts/stock-health', {
+      shop_id: shopId,
+      product_id: productId,
+      history_days: historyDays,
+    }),
+};
+
+// ─── Stock Transfers ──────────────────────────────────────────────────────────
+export const stockTransfersApi = {
+  list: (params) => get('/stock-transfers', params),
+  getById: (id) => get(`/stock-transfers/${id}`),
+  create: (payload) => post('/stock-transfers', payload),
+  updateStatus: (id, status) => patch(`/stock-transfers/${id}/status`, { status }),
 };
 
 // ─── Alerts ───────────────────────────────────────────────────────────────────
@@ -250,6 +265,7 @@ const api = {
   dispatches: dispatchesApi,
   workers: workersApi,
   forecasts: forecastsApi,
+  stockTransfers: stockTransfersApi,
   alerts: alertsApi,
   users: usersApi,
   audit: auditApi,

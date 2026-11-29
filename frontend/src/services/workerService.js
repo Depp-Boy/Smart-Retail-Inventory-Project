@@ -34,18 +34,18 @@ export const workerService = {
     const profile = await this.getProfile();
 
     return {
-      assignedCount: assignedCount || 3,
-      pendingCount: pendingCount || 1,
-      inProgressCount: inProgressCount || 1,
-      completedCount: completedCount || 1,
-      readyDispatchCount: readyDispatchCount || 2,
+      assignedCount,
+      pendingCount,
+      inProgressCount,
+      completedCount,
+      readyDispatchCount,
       urgentTasks: tasks.filter((t) => t.status !== 'Completed').slice(0, 4),
       shiftInfo: {
-        workerName: profile.name || 'Suresh Gowda',
-        workerCode: `EMP-W-${profile.id || 101}`,
+        workerName: profile.name || 'Warehouse Worker',
+        workerCode: `EMP-W-${profile.id || '01'}`,
         shift: 'Morning Shift (06:00 AM - 02:30 PM)',
         assignedZone: 'Zone A - Bulk Grains & Commodities',
-        supervisor: 'Rajesh Kumar Verma',
+        supervisor: 'Warehouse Operations',
         currentStatus: 'On Duty',
       },
     };
@@ -55,44 +55,7 @@ export const workerService = {
   async getTasks() {
     const list = await api.workers.listMyTasks().catch(() => []);
     if (!list || list.length === 0) {
-      // Default initial tasks if database has not had tasks created yet
-      return [
-        {
-          id: 'TSK-0101',
-          taskId: 101,
-          taskCode: 'TSK-0101',
-          assignedToWorkerId: '1',
-          taskType: 'PICKING',
-          priority: 'High',
-          status: 'In Progress',
-          orderNumber: 'RO-0842',
-          destinationShop: 'Sri Lakshmi Retail Provisions',
-          aisleZone: 'Zone A - Bulk Grains & Commodities',
-          instructions: 'Verify bag packaging and expiration dates before staging.',
-          items: [
-            { id: 1, taskItemId: 1, productName: 'Sona Masoori Rice 25kg', sku: 'GRN-RICE-25K', requestedQty: 20, pickedQty: 20, isPicked: true },
-            { id: 2, taskItemId: 2, productName: 'Organic Toor Dal 1kg', sku: 'PLS-TOOR-01K', requestedQty: 30, pickedQty: 15, isPicked: false },
-          ],
-          packingChecklist: { boxInspected: true, bubbleWrapApplied: true, barcodeScanned: false, manifestEnclosed: false },
-        },
-        {
-          id: 'TSK-0102',
-          taskId: 102,
-          taskCode: 'TSK-0102',
-          assignedToWorkerId: '1',
-          taskType: 'PACKING',
-          priority: 'Normal',
-          status: 'Pending',
-          orderNumber: 'RO-0843',
-          destinationShop: 'Sri Lakshmi Retail Provisions',
-          aisleZone: 'Zone C - Oils & FMCG',
-          instructions: 'Use heavy-duty cartons for oil pouches.',
-          items: [
-            { id: 3, taskItemId: 3, productName: 'Pure Refined Sunflower Oil 1L', sku: 'OIL-SUN-01L', requestedQty: 25, pickedQty: 0, isPicked: false },
-          ],
-          packingChecklist: { boxInspected: false, bubbleWrapApplied: false, barcodeScanned: false, manifestEnclosed: false },
-        },
-      ];
+      return [];
     }
 
     return list.map((t) => {
@@ -137,13 +100,17 @@ export const workerService = {
     };
     const bStatus = backendStatusMap[newStatus] || newStatus.toUpperCase();
 
-    try {
-      await api.workers.updateTaskStatus(rawId, bStatus);
-    } catch (err) {
-      console.warn('Task status update warning:', err);
-    }
+    await api.workers.updateTaskStatus(rawId, bStatus);
     const tasks = await this.getTasks();
     return tasks.find((t) => t.taskId === rawId || t.id === taskId) || { id: taskId, status: newStatus };
+  },
+
+  async updateItemProgress(taskId, taskItemId, completedQuantity) {
+    const rawTaskId = parseTaskId(taskId);
+    const rawItemId = Number(taskItemId);
+    await api.workers.updateItemProgress(rawTaskId, rawItemId, Number(completedQuantity));
+    const tasks = await this.getTasks();
+    return tasks.find((t) => t.taskId === rawTaskId || t.id === taskId);
   },
 
   async updatePickingProgress(taskId, itemIndex, pickedQty, isPicked) {
@@ -152,11 +119,7 @@ export const workerService = {
     const task = tasks.find((t) => t.taskId === rawId || t.id === taskId);
     if (task && task.items && task.items[itemIndex]) {
       const item = task.items[itemIndex];
-      try {
-        await api.workers.updateItemProgress(rawId, item.taskItemId || item.id, Number(pickedQty));
-      } catch (err) {
-        console.warn('Picking progress update warning:', err);
-      }
+      await api.workers.updateItemProgress(rawId, item.taskItemId || item.id, Number(pickedQty));
     }
     return this.getTasks();
   },

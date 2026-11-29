@@ -1,4 +1,4 @@
-﻿import { useState, useEffect } from "react";
+import { useState, useEffect } from "react";
 import { Save, RotateCcw, Building2, MapPin, Settings, Bell } from "lucide-react";
 import { warehouseService } from "../../services/warehouseService";
 import { useToast } from "../../context/ToastContext";
@@ -30,12 +30,13 @@ function SectionCard({ icon: Icon, title, description, children }) {
   );
 }
 
-function Field({ label, value, onChange, type = "text", required }) {
+function Field({ label, value, onChange, type = "text", required, disabled, hint }) {
   return (
     <div>
       <label className="block text-sm font-medium text-gray-700 mb-1">{label}{required && <span className="text-red-500 ml-0.5">*</span>}</label>
-      <input type={type} value={value ?? ""} onChange={(e) => onChange(e.target.value)} required={!!required}
-        className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+      <input type={type} value={value ?? ""} onChange={(e) => onChange && onChange(e.target.value)} required={!!required} disabled={disabled}
+        className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100 disabled:text-gray-500" />
+      {hint && <p className="text-xs text-gray-400 mt-1">{hint}</p>}
     </div>
   );
 }
@@ -89,12 +90,12 @@ export default function WarehouseSettings() {
           {/* Warehouse Identity */}
           <SectionCard icon={Building2} title="Warehouse Identity" description="Core identification details for this warehouse.">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <Field label="Warehouse Name" value={settings.warehouseName} onChange={(v) => upd("warehouseName", v)} required />
-              <Field label="Warehouse Code" value={settings.code} onChange={(v) => upd("code", v)} required />
-              <Field label="Manager Name" value={settings.managerName} onChange={(v) => upd("managerName", v)} />
-              <Field label="Phone" value={settings.phone} onChange={(v) => upd("phone", v)} />
-              <Field label="Email" value={settings.email} onChange={(v) => upd("email", v)} type="email" />
-              <Field label="Operating Hours" value={settings.operatingHours} onChange={(v) => upd("operatingHours", v)} />
+              <Field label="Warehouse Name" value={settings.warehouseName} disabled hint="Linked to backend location record" />
+              <Field label="Warehouse Code" value={settings.code} disabled hint="System location identifier" />
+              <Field label="Manager Name" value={settings.managerName} onChange={(v) => upd("managerName", v)} hint="Persists directly to backend user account" />
+              <Field label="Phone" value={settings.phone} onChange={(v) => upd("phone", v)} hint="Persists directly to backend user account" />
+              <Field label="Email" value={settings.email} disabled type="email" hint="Managed via authentication" />
+              <Field label="Operating Hours" value={settings.operatingHours} onChange={(v) => upd("operatingHours", v)} hint="Facility operating preference" />
             </div>
           </SectionCard>
 

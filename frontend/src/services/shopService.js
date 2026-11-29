@@ -210,6 +210,39 @@ export const shopService = {
     });
   },
 
+  async stockCatalogProduct(productId, initialQuantity) {
+    const shopId = getCurrentUserLocationId();
+    if (!shopId) throw new Error('No shop location found for the current user.');
+    return api.inventory.adjustStock(shopId, {
+      product_id: Number(productId),
+      delta: Number(initialQuantity || 10),
+    });
+  },
+
+  async requestProductAddition(requestData) {
+    const userStr = localStorage.getItem('stocksense_user');
+    const user = userStr ? JSON.parse(userStr) : null;
+    if (user?.backendRole === 'ADMIN' || user?.backendRole === 'WAREHOUSE_MANAGER') {
+      return this.addProduct(requestData);
+    }
+    const existing = JSON.parse(localStorage.getItem('stocksense_product_requests') || '[]');
+    const newReq = {
+      id: `REQ-${Date.now()}`,
+      productName: requestData.name || requestData.productName,
+      category: requestData.category || 'General',
+      unit: requestData.unit || 'kg',
+      suggestedPrice: Number(requestData.unitPrice || requestData.price || 0),
+      notes: requestData.description || requestData.notes || '',
+      requestedBy: user?.name || 'Shop Owner',
+      shopId: getCurrentUserLocationId(),
+      status: 'SUBMITTED',
+      createdAt: new Date().toISOString(),
+    };
+    existing.unshift(newReq);
+    localStorage.setItem('stocksense_product_requests', JSON.stringify(existing));
+    return newReq;
+  },
+
   async updateProduct(id, productData) {
     return api.products.update(id, {
       product_name: productData.name || productData.productName,
@@ -386,11 +419,13 @@ export const shopService = {
   },
 
   // --- Demand Forecast ---
-  async getForecastData() {
+  async getForecastData(modelPreference = 'AUTO') {
     const shopId = getCurrentUserLocationId();
-    const [forecasts, products] = await Promise.all([
+    const [forecasts, products, salesList, inventoryList] = await Promise.all([
       api.forecasts.list({ shop_id: shopId, limit: 100 }).catch(() => []),
-      this.getProducts(),
+      this.getProducts().catch(() => []),
+      api.sales.list({ limit: 100 }).catch(() => []),
+      shopId ? api.inventory.listByLocation(shopId, { limit: 100 }).catch(() => []) : [],
     ]);
 
     const forecastMap = new Map();
@@ -398,35 +433,101 @@ export const shopService = {
       forecastMap.set(f.product_id, f);
     }
 
+    const invMap = new Map();
+    for (const inv of inventoryList || []) {
+      invMap.set(inv.product_id, inv);
+    }
+
+    // Build historical sales aggregation by date for Recharts
+    const salesByDay = new Map();
+    const now = new Date();
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(now);
+      d.setDate(d.getDate() - i);
+      const dayStr = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+      salesByDay.set(dayStr, 0);
+    }
+
+    for (const s of salesList || []) {
+      const d = s.sale_date || s.created_at;
+      if (d) {
+        const dayStr = new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+        if (salesByDay.has(dayStr)) {
+          const qty = (s.items || []).reduce((acc, it) => acc + Number(it.quantity || 1), 0);
+          salesByDay.set(dayStr, salesByDay.get(dayStr) + qty);
+        }
+      }
+    }
+
+    const totalForecastDaily = (forecasts || []).reduce(
+      (acc, f) => acc + (f.predicted_daily_demand ? Number(f.predicted_daily_demand) : (Number(f.forecasted_demand) / 30)),
+      0
+    );
+    const avgHistorical = Array.from(salesByDay.values()).reduce((a, b) => a + b, 0) / Math.max(1, salesByDay.size);
+
+    const hasReliableData = totalForecastDaily > 0 || avgHistorical > 0;
+    const forecastBaseline = totalForecastDaily > 0 ? totalForecastDaily : Math.round(avgHistorical);
+
+    const historicalVsForecast = Array.from(salesByDay.entries()).map(([dateStr, histQty]) => ({
+      date: dateStr,
+      historical: histQty,
+      forecast: hasReliableData ? Math.max(0, Math.round(forecastBaseline)) : 0,
+    }));
+
+
     const items = products.map((p) => {
       const f = forecastMap.get(p.id);
-      const demand = f ? Number(f.forecasted_demand) : Math.round(p.minThreshold * 1.4);
+      const inv = invMap.get(p.id);
+      const currentStock = inv ? Number(inv.available_quantity) : Number(p.minThreshold || 20);
+      const dailyDemand = f?.predicted_daily_demand ? Number(f.predicted_daily_demand) : Math.max(1, Number(f?.forecasted_demand || 30) / 30);
+      const daysUntilStockout = dailyDemand > 0 ? Math.floor(currentStock / dailyDemand) : 99;
+
+      const demand7d = Math.round(dailyDemand * 7);
+      const demand14d = Math.round(dailyDemand * 14);
+      const demand30d = f ? Math.round(Number(f.forecasted_demand)) : Math.round(dailyDemand * 30);
+
+      const safetyStock = Math.round(Number(p.minThreshold || 20) * 0.5);
+      const recommendedReorder = f?.recommended_reorder_quantity
+        ? Math.round(Number(f.recommended_reorder_quantity))
+        : Math.max(0, demand30d + safetyStock - currentStock);
+
+      const status = f?.stock_health_status || (daysUntilStockout <= 5 ? 'LOW_STOCK' : 'HEALTHY');
+
       return {
         id: p.id,
         productId: p.id,
-        name: p.name,
-        category: p.category,
-        currentStock: p.minThreshold,
-        safetyStock: Math.round(p.minThreshold * 0.5),
-        forecastedDemand: demand,
-        recommendedReorder: Math.max(0, demand + Math.round(p.minThreshold * 0.5) - p.minThreshold),
-        confidence: '92%',
-        trend: 'Upward',
-        method: f?.model_used || 'SMA (7-day)',
+        productName: p.name,
+        sku: p.sku || `SKU-${p.id}`,
+        category: p.category || 'General',
+        unit: p.unit || 'Units',
+        currentStock,
+        safetyStock,
+        predictedDemand7d: demand7d,
+        predictedDemand14d: demand14d,
+        predictedDemand30d: demand30d,
+        daysUntilStockout,
+        recommendedReorder,
+        modelUsed: f?.model_used || 'AUTO',
+        stockHealthStatus: status,
+        isSlowMoving: status === 'SLOW_MOVING' || daysUntilStockout > 40,
+        seasonalFactor: f?.model_used ? `${f.model_used} Moving Avg` : 'Standard Run-Rate',
       };
     });
 
-    const historicalVsForecast = [
-      { date: 'Day 1', historical: 120, forecast: 115 },
-      { date: 'Day 2', historical: 135, forecast: 130 },
-      { date: 'Day 3', historical: 140, forecast: 138 },
-      { date: 'Day 4', historical: 160, forecast: 155 },
-      { date: 'Day 5', historical: 175, forecast: 170 },
-      { date: 'Day 6', historical: 190, forecast: 185 },
-      { date: 'Day 7', historical: 210, forecast: 205 },
-    ];
+    return { products: items, historicalVsForecast, hasReliableData };
+  },
 
-    return { products: items, historicalVsForecast };
+  async generateForecast(productId, modelPreference = 'AUTO', historyDays = 30) {
+    const shopId = getCurrentUserLocationId();
+    if (!shopId) throw new Error('No assigned shop facility found for current user.');
+    const today = new Date().toISOString().slice(0, 10);
+    return api.forecasts.generate({
+      shop_id: shopId,
+      product_id: Number(productId),
+      forecast_period: today,
+      model_preference: modelPreference.toUpperCase(),
+      history_days: Number(historyDays),
+    });
   },
 
   // --- Notifications ---
@@ -458,18 +559,23 @@ export const shopService = {
   // --- Shop Profile & Settings ---
   async getProfile() {
     const profile = await api.auth.getMe();
+    let location = null;
+    if (profile?.location_id) {
+      location = await api.locations.getById(profile.location_id).catch(() => null);
+    }
     return {
-      shopName: 'Sri Lakshmi Retail Provisions',
-      ownerName: profile.name,
-      phone: profile.phone || '+91 98451 90812',
-      email: profile.email,
-      address: 'Shop #14, 5th Main Road, Malleshwaram, Bangalore',
-      locality: 'Malleshwaram',
-      city: 'Bengaluru',
-      state: 'Karnataka',
-      pincode: '560003',
-      gstin: '29AABCL1429Q1Z8',
-      operatingHours: '07:30 AM - 10:00 PM (Daily)',
+      locationId: profile.location_id || null,
+      shopName: location?.location_name || (profile.name ? `${profile.name}'s Shop` : 'Retail Shop'),
+      ownerName: profile.name || '',
+      phone: profile.phone || '',
+      email: profile.email || '',
+      address: location?.address || '',
+      locality: '',
+      city: '',
+      state: '',
+      pincode: '',
+      gstin: '',
+      operatingHours: '',
       autoReorderEnabled: true,
       defaultThreshold: 50,
       notificationSms: true,
@@ -482,5 +588,41 @@ export const shopService = {
       await api.auth.updateProfile(profileData.ownerName, profileData.phone);
     }
     return profileData;
+  },
+
+  async getSettings() {
+    const profile = await api.auth.getMe().catch(() => null);
+    const shopId = getCurrentUserLocationId();
+    const location = shopId ? await api.locations.getById(shopId).catch(() => null) : null;
+    let stored = {};
+    try {
+      stored = JSON.parse(localStorage.getItem(`stocksense_shop_settings_${userId}`) || localStorage.getItem('stocksense_shop_settings') || '{}') || {};
+    } catch {
+      stored = {};
+    }
+
+    return {
+      ...stored,
+      ownerName: profile?.name || stored.ownerName || '',
+      email: profile?.email || stored.email || '',
+      phone: profile?.phone || stored.phone || '',
+      shopName: location?.location_name || stored.shopName || 'Retail Shop',
+      shopAddress: location?.address || stored.shopAddress || '',
+    };
+  },
+
+  async updateSettings(settings) {
+    const profile = await api.auth.getMe().catch(() => null);
+    const userId = profile?.user_id || 'default';
+
+    if (settings.ownerName !== undefined || settings.phone !== undefined) {
+      await api.auth.updateProfile(settings.ownerName?.trim(), settings.phone?.trim()).catch((err) => {
+        console.warn('Backend profile update error:', err);
+      });
+    }
+
+    localStorage.setItem(`stocksense_shop_settings_${userId}`, JSON.stringify(settings));
+    localStorage.setItem('stocksense_shop_settings', JSON.stringify(settings));
+    return settings;
   },
 };

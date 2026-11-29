@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Plus, Edit3, Eye, Package, DollarSign, Tag, Layers } from 'lucide-react';
+import { Plus, Edit3, Eye, Package, DollarSign, Tag, Layers, PackagePlus } from 'lucide-react';
 import { shopService } from '../../services/shopService';
 import { productCategories } from '../../data/mockProducts';
 import PageHeader from '../../components/ui/PageHeader';
@@ -10,18 +10,27 @@ import Modal from '../../components/ui/Modal';
 import { Input, Select } from '../../components/ui/Input';
 import LoadingSpinner from '../../components/ui/LoadingSpinner';
 import { useToast } from '../../context/ToastContext';
+import { useAuth } from '../../context/AuthContext';
 
 export default function ShopProducts() {
   const { toast } = useToast();
+  const { user } = useAuth();
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [selectedCategory, setSelectedCategory] = useState('All Categories');
+
+  // RBAC: Central catalogue modifications are restricted to ADMIN and WAREHOUSE_MANAGER
+  const canManageCatalog = user?.backendRole === 'ADMIN' || user?.backendRole === 'WAREHOUSE_MANAGER';
 
   // Modals
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [viewModalOpen, setViewModalOpen] = useState(false);
+  const [stockModalOpen, setStockModalOpen] = useState(false);
   const [activeProduct, setActiveProduct] = useState(null);
+  const [stockProduct, setStockProduct] = useState(null);
+  const [stockQuantity, setStockQuantity] = useState('25');
+  const [stocking, setStocking] = useState(false);
 
   // Form
   const [form, setForm] = useState({
@@ -88,15 +97,47 @@ export default function ShopProducts() {
     setEditModalOpen(true);
   };
 
+  const handleOpenStock = (p) => {
+    setStockProduct(p);
+    setStockQuantity('25');
+    setStockModalOpen(true);
+  };
+
+  const handleSaveStock = async (e) => {
+    e.preventDefault();
+    if (!stockProduct) return;
+    const qty = Number(stockQuantity);
+    if (!qty || qty <= 0) {
+      toast.error('Please enter a valid stock quantity.');
+      return;
+    }
+    try {
+      setStocking(true);
+      await shopService.stockCatalogProduct(stockProduct.id, qty);
+      toast.success(`Successfully stocked ${qty} ${stockProduct.unit || 'units'} of "${stockProduct.name}" in your shop.`);
+      setStockModalOpen(false);
+      setStockProduct(null);
+    } catch (err) {
+      toast.error(err.detail || err.message || 'Failed to stock product in shop.');
+    } finally {
+      setStocking(false);
+    }
+  };
+
   const handleSaveAdd = async (e) => {
     e.preventDefault();
     try {
-      await shopService.addProduct(form);
-      toast.success(`Product "${form.name}" created successfully.`);
+      if (canManageCatalog) {
+        await shopService.addProduct(form);
+        toast.success(`Product "${form.name}" created in central catalogue.`);
+      } else {
+        await shopService.requestProductAddition(form);
+        toast.success(`Product request for "${form.name}" submitted to warehouse management.`);
+      }
       setAddModalOpen(false);
       loadProducts();
     } catch (err) {
-      toast.error('Failed to create product.');
+      toast.error(err.detail || err.message || (canManageCatalog ? 'Failed to create product.' : 'Failed to submit product request.'));
     }
   };
 
@@ -109,7 +150,7 @@ export default function ShopProducts() {
       setEditModalOpen(false);
       loadProducts();
     } catch (err) {
-      toast.error('Failed to update product.');
+      toast.error(err.detail || err.message || 'Failed to update product.');
     }
   };
 
@@ -169,16 +210,20 @@ export default function ShopProducts() {
     <div className="space-y-6 pb-12">
       <PageHeader
         title="Product Catalogue"
-        subtitle="Manage master grocery items, categories, retail pricing, and units of measurement."
+        subtitle={
+          canManageCatalog
+            ? "Manage master grocery items, categories, retail pricing, and units of measurement."
+            : "Browse the central grocery catalogue, stock items in your shop, or request new products."
+        }
         breadcrumbs={[{ label: 'Shop', href: '/shop/dashboard' }, { label: 'Products' }]}
         action={
           <Button
             size="sm"
             variant="primary"
-            icon={Plus}
+            icon={canManageCatalog ? Plus : PackagePlus}
             onClick={handleOpenAdd}
           >
-            Add New Product
+            {canManageCatalog ? 'Add New Product' : 'Request New Product'}
           </Button>
         }
       />
@@ -214,23 +259,93 @@ export default function ShopProducts() {
                   setViewModalOpen(true);
                 }}
                 className="p-1.5 rounded-lg text-gray-400 hover:text-blue-600 hover:bg-gray-100 transition-colors"
-                title="View Product"
+                title="View Product Details"
               >
                 <Eye size={15} />
               </button>
+
               <button
                 onClick={(e) => {
                   e.stopPropagation();
-                  handleOpenEdit(row);
+                  handleOpenStock(row);
                 }}
-                className="p-1.5 rounded-lg text-gray-400 hover:text-blue-600 hover:bg-gray-100 transition-colors"
-                title="Edit Product"
+                className="p-1.5 rounded-lg text-gray-400 hover:text-emerald-600 hover:bg-emerald-50 transition-colors"
+                title="Stock in My Shop Inventory"
               >
-                <Edit3 size={15} />
+                <PackagePlus size={15} />
               </button>
+
+              {canManageCatalog && (
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleOpenEdit(row);
+                  }}
+                  className="p-1.5 rounded-lg text-gray-400 hover:text-blue-600 hover:bg-gray-100 transition-colors"
+                  title="Edit Master Product"
+                >
+                  <Edit3 size={15} />
+                </button>
+              )}
             </div>
           )}
         />
+      )}
+
+      {/* Stock Product in Shop Inventory Modal */}
+      {stockProduct && (
+        <Modal
+          isOpen={stockModalOpen}
+          onClose={() => { setStockModalOpen(false); setStockProduct(null); }}
+          title={`Stock in Shop: ${stockProduct.name}`}
+          size="md"
+        >
+          <form onSubmit={handleSaveStock} className="space-y-4 text-xs">
+            <div className="p-3 bg-blue-50 border border-blue-100 rounded-lg text-blue-800">
+              <p className="font-semibold text-sm">{stockProduct.name}</p>
+              <p className="text-xs text-blue-600 font-mono mt-0.5">SKU: {stockProduct.sku} · Category: {stockProduct.category}</p>
+              <p className="text-xs text-blue-600 mt-1">Retail Selling Price: ₹{stockProduct.unitPrice?.toFixed(2)} / {stockProduct.unit}</p>
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                Initial Stock Quantity to Add ({stockProduct.unit || 'units'})
+              </label>
+              <Input
+                type="number"
+                min="1"
+                step="1"
+                required
+                value={stockQuantity}
+                onChange={(e) => setStockQuantity(e.target.value)}
+                placeholder="Enter quantity to add to shop inventory"
+              />
+              <p className="text-gray-500 text-[11px] mt-1">
+                This will create or increment the stock level for this item in your shop's inventory.
+              </p>
+            </div>
+
+            <div className="pt-3 border-t border-gray-100 flex justify-end gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={() => { setStockModalOpen(false); setStockProduct(null); }}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                variant="primary"
+                icon={PackagePlus}
+                loading={stocking}
+              >
+                Stock in My Shop
+              </Button>
+            </div>
+          </form>
+        </Modal>
       )}
 
       {/* View Product Details Modal */}
@@ -279,27 +394,56 @@ export default function ShopProducts() {
               <Button
                 size="sm"
                 variant="primary"
+                icon={PackagePlus}
                 onClick={() => {
+                  const p = activeProduct;
                   setViewModalOpen(false);
-                  handleOpenEdit(activeProduct);
+                  handleOpenStock(p);
                 }}
               >
-                Edit Parameters
+                Stock in My Shop
               </Button>
+              {canManageCatalog && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  icon={Edit3}
+                  onClick={() => {
+                    setViewModalOpen(false);
+                    handleOpenEdit(activeProduct);
+                  }}
+                >
+                  Edit Master
+                </Button>
+              )}
             </div>
           </div>
         </Modal>
       )}
 
-      {/* Add / Edit Product Modal */}
+      {/* Add / Request / Edit Product Modal */}
       {(addModalOpen || editModalOpen) && (
         <Modal
           isOpen={addModalOpen || editModalOpen}
           onClose={() => { setAddModalOpen(false); setEditModalOpen(false); }}
-          title={addModalOpen ? 'Add New Product to Catalogue' : `Edit Product: ${form.name}`}
+          title={
+            canManageCatalog
+              ? (addModalOpen ? 'Add New Product to Catalogue' : `Edit Product: ${form.name}`)
+              : 'Request Product Addition to Catalogue'
+          }
           size="lg"
         >
           <form onSubmit={addModalOpen ? handleSaveAdd : handleSaveEdit} className="space-y-4">
+            {!canManageCatalog && addModalOpen && (
+              <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-amber-800 text-xs">
+                <p className="font-semibold">Central Master Catalogue Notice</p>
+                <p className="mt-0.5">
+                  Products in the master catalogue are centrally managed by Warehouse Managers and Administrators.
+                  Submitting this request will forward your product request to the warehouse team for addition.
+                </p>
+              </div>
+            )}
+
             <Input
               label="Product Full Name"
               placeholder="e.g. Sona Masoori Raw Rice"
@@ -312,7 +456,7 @@ export default function ShopProducts() {
               <Input
                 label="SKU Code"
                 placeholder="e.g. RICE-SM-025"
-                required
+                required={canManageCatalog}
                 value={form.sku}
                 onChange={(e) => setForm({ ...form, sku: e.target.value })}
               />
@@ -372,12 +516,16 @@ export default function ShopProducts() {
 
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
-                Description / Notes
+                {canManageCatalog ? "Description / Notes" : "Justification / Request Notes"}
               </label>
               <textarea
                 rows={3}
                 className="w-full text-xs sm:text-sm p-3 rounded-lg border border-gray-300 focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                placeholder="Product origin, packaging details, brand specifications..."
+                placeholder={
+                  canManageCatalog
+                    ? "Product origin, packaging details, brand specifications..."
+                    : "Explain why this item is requested, expected monthly demand, preferred supplier..."
+                }
                 value={form.description}
                 onChange={(e) => setForm({ ...form, description: e.target.value })}
               />
@@ -393,7 +541,9 @@ export default function ShopProducts() {
                 Cancel
               </Button>
               <Button type="submit" size="sm" variant="primary">
-                {addModalOpen ? 'Create Product' : 'Save Changes'}
+                {canManageCatalog
+                  ? (addModalOpen ? 'Create Product' : 'Save Changes')
+                  : 'Submit Product Request'}
               </Button>
             </div>
           </form>

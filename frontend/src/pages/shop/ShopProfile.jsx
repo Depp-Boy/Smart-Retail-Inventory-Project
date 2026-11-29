@@ -77,20 +77,22 @@ export default function ShopProfile() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Input
               label="Shop Commercial Name"
-              value={profile.shopName}
+              value={profile.shopName || ''}
               required
               onChange={(e) => handleChange('shopName', e.target.value)}
             />
             <Input
-              label="GSTIN / Tax Registration ID"
-              value={profile.gstin}
+              label="GSTIN / Tax Registration ID (Optional)"
+              value={profile.gstin || ''}
+              placeholder="e.g. 29AAAAA0000A1Z5"
               onChange={(e) => handleChange('gstin', e.target.value)}
             />
           </div>
 
           <Input
-            label="Operating Hours"
-            value={profile.operatingHours}
+            label="Operating Hours (Optional)"
+            placeholder="e.g. 08:00 AM - 09:00 PM"
+            value={profile.operatingHours || ''}
             onChange={(e) => handleChange('operatingHours', e.target.value)}
           />
         </div>
@@ -110,14 +112,14 @@ export default function ShopProfile() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Input
               label="Proprietor / Manager Full Name"
-              value={profile.ownerName}
+              value={profile.ownerName || ''}
               required
               onChange={(e) => handleChange('ownerName', e.target.value)}
             />
             <Input
               label="Direct Mobile Contact"
-              value={profile.phone}
-              required
+              value={profile.phone || ''}
+              placeholder="+91 XXXXX XXXXX"
               onChange={(e) => handleChange('phone', e.target.value)}
             />
           </div>
@@ -125,9 +127,9 @@ export default function ShopProfile() {
           <Input
             label="Registered Business Email"
             type="email"
-            value={profile.email}
-            required
-            onChange={(e) => handleChange('email', e.target.value)}
+            value={profile.email || ''}
+            disabled
+            className="bg-gray-50 text-gray-500"
           />
         </div>
 
@@ -144,28 +146,27 @@ export default function ShopProfile() {
           </div>
 
           <Input
-            label="Street Address / Door Number"
-            value={profile.address}
+            label="Physical Location Address"
+            placeholder="Complete address including door number, street, locality, city and pincode"
+            value={profile.address || ''}
             required
             onChange={(e) => handleChange('address', e.target.value)}
           />
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <Input
-              label="Locality / Neighborhood"
-              value={profile.locality}
+              label="Locality / Area (Optional)"
+              value={profile.locality || ''}
               onChange={(e) => handleChange('locality', e.target.value)}
             />
             <Input
-              label="City"
-              value={profile.city}
-              required
+              label="City (Optional)"
+              value={profile.city || ''}
               onChange={(e) => handleChange('city', e.target.value)}
             />
             <Input
-              label="Postal Pincode"
-              value={profile.pincode}
-              required
+              label="Postal Pincode (Optional)"
+              value={profile.pincode || ''}
               onChange={(e) => handleChange('pincode', e.target.value)}
             />
           </div>

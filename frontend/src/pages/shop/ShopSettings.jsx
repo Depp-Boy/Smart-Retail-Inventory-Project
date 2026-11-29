@@ -1,11 +1,17 @@
-﻿import { useState, useEffect } from "react";
-import { Settings, Bell, RefreshCw, Shield, Save, RotateCcw } from "lucide-react";
+import { useState, useEffect } from "react";
+import { Settings, Bell, RefreshCw, Shield, Save, RotateCcw, Store, User } from "lucide-react";
+import { shopService } from "../../services/shopService";
 import { useToast } from "../../context/ToastContext";
 import PageHeader from "../../components/ui/PageHeader";
 import { Card } from "../../components/ui/Card";
 import Button from "../../components/ui/Button";
 
 const DEFAULT_SETTINGS = {
+  ownerName: "",
+  phone: "",
+  email: "",
+  shopName: "",
+  shopAddress: "",
   autoReorderEnabled: false,
   autoReorderThresholdPercent: 20,
   autoReorderLeadDays: 3,
@@ -67,6 +73,22 @@ function SettingRow({ label, description, children }) {
   );
 }
 
+function Field({ label, value, onChange, type = "text", disabled, hint }) {
+  return (
+    <div className="py-2">
+      <label className="block text-sm font-medium text-gray-700 mb-1">{label}</label>
+      <input
+        type={type}
+        value={value ?? ""}
+        onChange={(e) => onChange && onChange(e.target.value)}
+        disabled={disabled}
+        className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100 disabled:text-gray-500"
+      />
+      {hint && <p className="text-xs text-gray-400 mt-1">{hint}</p>}
+    </div>
+  );
+}
+
 function NumInput({ value, onChange, min, max, step, disabled }) {
   return (
     <input
@@ -103,11 +125,14 @@ export default function ShopSettings() {
   const [dirty, setDirty] = useState(false);
 
   useEffect(() => {
-    const stored = localStorage.getItem("stocksense_shop_settings");
-    if (stored) {
-      try { setSettings({ ...DEFAULT_SETTINGS, ...JSON.parse(stored) }); }
-      catch { setSettings(DEFAULT_SETTINGS); }
-    }
+    shopService
+      .getSettings()
+      .then((data) => {
+        setSettings((prev) => ({ ...DEFAULT_SETTINGS, ...data }));
+      })
+      .catch(() => {
+        setSettings(DEFAULT_SETTINGS);
+      });
   }, []);
 
   const update = (key, value) => {
@@ -115,19 +140,31 @@ export default function ShopSettings() {
     setDirty(true);
   };
 
-  const handleSave = async () => {
+  const handleSave = async (e) => {
+    if (e) e.preventDefault();
     setSaving(true);
-    await new Promise((r) => setTimeout(r, 600));
-    localStorage.setItem("stocksense_shop_settings", JSON.stringify(settings));
-    setSaving(false);
-    setDirty(false);
-    toast.success("Settings saved successfully.");
+    try {
+      await shopService.updateSettings(settings);
+      setSaving(false);
+      setDirty(false);
+      toast.success("Settings saved successfully.");
+    } catch (err) {
+      setSaving(false);
+      toast.error(err?.message || "Failed to save settings.");
+    }
   };
 
-  const handleReset = () => {
-    setSettings(DEFAULT_SETTINGS);
-    setDirty(true);
-    toast.info("Settings reset to defaults. Click Save to apply.");
+  const handleReset = async () => {
+    try {
+      const data = await shopService.getSettings();
+      setSettings({ ...DEFAULT_SETTINGS, ...data });
+      setDirty(false);
+      toast.info("Settings reloaded.");
+    } catch {
+      setSettings(DEFAULT_SETTINGS);
+      setDirty(true);
+      toast.info("Settings reset to defaults. Click Save to apply.");
+    }
   };
 
   const notifications = [
@@ -153,6 +190,43 @@ export default function ShopSettings() {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <SectionCard icon={Store} title="Shop & Owner Profile" description="Identity information linked to your user account and shop location.">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-2">
+            <Field
+              label="Owner Full Name"
+              value={settings.ownerName}
+              onChange={(v) => update("ownerName", v)}
+              hint="Persists directly to backend user account"
+            />
+            <Field
+              label="Phone Number"
+              value={settings.phone}
+              onChange={(v) => update("phone", v)}
+              hint="Persists directly to backend user account"
+            />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-2">
+            <Field
+              label="Email Address"
+              value={settings.email}
+              disabled
+              hint="Managed via authentication"
+            />
+            <Field
+              label="Shop Name"
+              value={settings.shopName}
+              disabled
+              hint="Assigned location name"
+            />
+          </div>
+          <Field
+            label="Shop Address"
+            value={settings.shopAddress}
+            disabled
+            hint="Assigned location address"
+          />
+        </SectionCard>
+
         <SectionCard icon={RefreshCw} title="Auto-Reorder Rules" description="Automatically generate restock orders when stock falls below threshold.">
           <SettingRow label="Enable Auto-Reorder" description="System will create draft orders when stock is critically low.">
             <ToggleSwitch checked={settings.autoReorderEnabled} onChange={(v) => update("autoReorderEnabled", v)} />

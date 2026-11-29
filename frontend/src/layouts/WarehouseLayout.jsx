@@ -1,7 +1,7 @@
 import { Outlet, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard, Package, ShoppingBag, ClipboardList,
-  Truck, Users, BarChart2, Bell, Settings, Layers,
+  Truck, Users, BarChart2, Bell, Settings, Layers, ArrowLeftRight
 } from 'lucide-react';
 import Sidebar from '../components/navigation/Sidebar';
 import TopBar from '../components/navigation/TopBar';
@@ -24,6 +24,7 @@ const warehouseNavItems = [
       { label: 'Orders',        path: '/warehouse/orders',       icon: Layers },
       { label: 'Allocations',   path: '/warehouse/allocations',  icon: Layers },
       { label: 'Dispatch',      path: '/warehouse/dispatch',     icon: Truck },
+      { label: 'Transfers',     path: '/warehouse/transfers',    icon: ArrowLeftRight },
     ],
   },
   {
