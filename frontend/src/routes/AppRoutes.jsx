@@ -5,8 +5,8 @@ import PublicLayout from '../layouts/PublicLayout';
 import ShopLayout from '../layouts/ShopLayout';
 import WarehouseLayout from '../layouts/WarehouseLayout';
 import WorkerLayout from '../layouts/WorkerLayout';
+import AdminLayout from '../layouts/AdminLayout';
 import ProtectedRoute from '../components/common/ProtectedRoute';
-
 
 // Public pages
 import LandingPage from '../pages/public/LandingPage';
@@ -16,6 +16,14 @@ import LoginPage from '../pages/auth/LoginPage';
 import RegisterPage from '../pages/auth/RegisterPage';
 import ForgotPasswordPage from '../pages/auth/ForgotPasswordPage';
 import ResetPasswordPage from '../pages/auth/ResetPasswordPage';
+
+// Admin pages
+import AdminDashboard from '../pages/admin/AdminDashboard';
+import AdminUsers from '../pages/admin/AdminUsers';
+import AdminLocations from '../pages/admin/AdminLocations';
+import AdminInventory from '../pages/admin/AdminInventory';
+import AdminAuditLogs from '../pages/admin/AdminAuditLogs';
+import AdminSystemHealth from '../pages/admin/AdminSystemHealth';
 
 // Shop pages
 import ShopDashboard from '../pages/shop/ShopDashboard';
@@ -38,6 +46,7 @@ import WarehouseRequests from '../pages/warehouse/WarehouseRequests';
 import WarehouseOrders from '../pages/warehouse/WarehouseOrders';
 import WarehouseAllocations from '../pages/warehouse/WarehouseAllocations';
 import WarehouseDispatch from '../pages/warehouse/WarehouseDispatch';
+import WarehouseTransfers from '../pages/warehouse/WarehouseTransfers';
 import WarehouseWorkers from '../pages/warehouse/WarehouseWorkers';
 import WarehouseAnalytics from '../pages/warehouse/WarehouseAnalytics';
 import WarehouseNotifications from '../pages/warehouse/WarehouseNotifications';
@@ -81,11 +90,29 @@ export default function AppRoutes() {
         <Route path="/reset-password"        element={<ResetPasswordPage />} />
       </Route>
 
+      {/* Admin Portal */}
+      <Route
+        path="/admin"
+        element={
+          <ProtectedRoute allowedRoles={['admin']}>
+            <AdminLayout />
+          </ProtectedRoute>
+        }
+      >
+        <Route index element={<Navigate to="dashboard" replace />} />
+        <Route path="dashboard"     element={<AdminDashboard />} />
+        <Route path="users"         element={<AdminUsers />} />
+        <Route path="locations"     element={<AdminLocations />} />
+        <Route path="inventory"     element={<AdminInventory />} />
+        <Route path="audit-logs"    element={<AdminAuditLogs />} />
+        <Route path="system-health" element={<AdminSystemHealth />} />
+      </Route>
+
       {/* Shop Owner */}
       <Route
         path="/shop"
         element={
-          <ProtectedRoute allowedRoles={['shop', 'admin']}>
+          <ProtectedRoute allowedRoles={['shop']}>
             <ShopLayout />
           </ProtectedRoute>
         }
@@ -108,7 +135,7 @@ export default function AppRoutes() {
       <Route
         path="/warehouse"
         element={
-          <ProtectedRoute allowedRoles={['warehouse', 'admin']}>
+          <ProtectedRoute allowedRoles={['warehouse']}>
             <WarehouseLayout />
           </ProtectedRoute>
         }
@@ -121,6 +148,7 @@ export default function AppRoutes() {
         <Route path="orders"        element={<WarehouseOrders />} />
         <Route path="allocations"   element={<WarehouseAllocations />} />
         <Route path="dispatch"      element={<WarehouseDispatch />} />
+        <Route path="transfers"     element={<WarehouseTransfers />} />
         <Route path="workers"       element={<WarehouseWorkers />} />
         <Route path="analytics"     element={<WarehouseAnalytics />} />
         <Route path="notifications" element={<WarehouseNotifications />} />
@@ -131,7 +159,7 @@ export default function AppRoutes() {
       <Route
         path="/worker"
         element={
-          <ProtectedRoute allowedRoles={['worker', 'admin']}>
+          <ProtectedRoute allowedRoles={['worker']}>
             <WorkerLayout />
           </ProtectedRoute>
         }
@@ -145,7 +173,6 @@ export default function AppRoutes() {
         <Route path="notifications" element={<WorkerNotifications />} />
         <Route path="profile"       element={<WorkerProfile />} />
       </Route>
-
 
       {/* 404 */}
       <Route path="*" element={<NotFound />} />

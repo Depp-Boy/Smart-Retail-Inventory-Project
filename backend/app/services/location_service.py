@@ -1,4 +1,4 @@
-﻿from typing import List, Optional
+from typing import List, Optional
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 from app.models.location import Location
@@ -27,6 +27,16 @@ class LocationService:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=f"Parent location ID {req.parent_location_id} does not exist.",
+                )
+            if parent.location_type == "SHOP":
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="A retail SHOP cannot be assigned as a parent location.",
+                )
+            if loc_type == "MAIN_WAREHOUSE":
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="A MAIN_WAREHOUSE is a top-level facility and cannot have a parent location.",
                 )
 
         loc = Location(
@@ -69,5 +79,16 @@ class LocationService:
             parent = self.repo.get_by_id(req.parent_location_id)
             if not parent:
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Parent location not found.")
+            if parent.location_type == "SHOP":
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="A retail SHOP cannot be assigned as a parent location.",
+                )
+            target_type = loc.location_type
+            if target_type == "MAIN_WAREHOUSE":
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="A MAIN_WAREHOUSE is a top-level facility and cannot have a parent location.",
+                )
             loc.parent_location_id = req.parent_location_id
         return self.repo.update(loc)

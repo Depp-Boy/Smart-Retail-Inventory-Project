@@ -47,3 +47,19 @@ class UserUpdateRequest(BaseModel):
 class ChangePasswordRequest(BaseModel):
     current_password: str
     new_password: str = Field(..., min_length=6)
+
+
+class AdminUserCreateRequest(BaseModel):
+    name: str = Field(..., min_length=2, max_length=255)
+    email: EmailStr
+    password: str = Field(..., min_length=6, max_length=128)
+    role: str = Field(..., description="SHOP_OWNER, WAREHOUSE_MANAGER, WAREHOUSE_WORKER, or ADMIN")
+    location_id: Optional[int] = None
+    phone: Optional[str] = None
+
+
+class AdminUserUpdateRequest(BaseModel):
+    name: Optional[str] = None
+    phone: Optional[str] = None
+    role: Optional[str] = None
+    location_id: Optional[int] = None

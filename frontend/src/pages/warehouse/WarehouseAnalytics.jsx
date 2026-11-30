@@ -1,4 +1,4 @@
-﻿import { useState, useEffect } from "react";
+import { useState, useEffect } from "react";
 import { warehouseService } from "../../services/warehouseService";
 import { useToast } from "../../context/ToastContext";
 import PageHeader from "../../components/ui/PageHeader";
@@ -8,7 +8,7 @@ import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend,
   PieChart, Pie, Cell,
 } from "recharts";
-import { CheckCircle, TrendingUp, Clock, XCircle, Package, RotateCcw } from "lucide-react";
+import { CheckCircle, TrendingUp, Clock, XCircle, Package, RotateCcw, Info } from "lucide-react";
 
 const REJECTION_COLORS = ["#ef4444", "#f59e0b", "#8b5cf6"];
 
@@ -37,7 +37,7 @@ export default function WarehouseAnalytics() {
         <StatCard title="Fulfillment Rate" value={`${metrics.fulfillmentRate}%`} icon={TrendingUp} color="green" />
         <StatCard title="Rejected" value={metrics.rejectedRequests} icon={XCircle} color="red" />
         <StatCard title="Avg Turnaround" value={`${metrics.avgTurnaroundHours}h`} icon={Clock} color="blue" />
-        <StatCard title="Inventory Turnover" value="6.8x" icon={RotateCcw} color="purple" trendLabel="per year" />
+        <StatCard title="Active Catalog" value={metrics.activeCatalogCount || metrics.inventoryTurnoverRate || "0 SKUs"} icon={RotateCcw} color="purple" trendLabel="catalog SKUs" />
       </div>
 
       {/* Charts */}
@@ -105,10 +105,23 @@ export default function WarehouseAnalytics() {
           <div>
             <p className="text-sm font-semibold text-blue-800">Inventory Turnover Rate</p>
             <p className="text-sm text-blue-700 mt-0.5">{metrics.inventoryTurnoverRate}</p>
-            <p className="text-xs text-blue-600 mt-1">A higher inventory turnover rate indicates that stock is moving efficiently through the warehouse without excessive holding. This warehouse is performing above the industry benchmark.</p>
+            <p className="text-xs text-blue-600 mt-1">A higher inventory turnover rate indicates that stock is moving efficiently through the warehouse without excessive holding.</p>
           </div>
         </div>
       </Card>
+
+      {/* Storage Utilization Missing Schema Data Requirement */}
+      {metrics.storageUtilizationMessage && (
+        <Card className="p-4 bg-amber-50 border border-amber-200">
+          <div className="flex items-start gap-3">
+            <Info className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+            <div>
+              <p className="text-sm font-semibold text-amber-900">Storage Utilization Schema Notice</p>
+              <p className="text-xs text-amber-800 mt-0.5 leading-relaxed">{metrics.storageUtilizationMessage}</p>
+            </div>
+          </div>
+        </Card>
+      )}
     </div>
   );
 }

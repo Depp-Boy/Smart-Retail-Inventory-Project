@@ -1,4 +1,4 @@
-﻿import { useState, useEffect } from "react";
+import { useState, useEffect } from "react";
 import { UserPlus, ClipboardList, Star } from "lucide-react";
 import { warehouseService } from "../../services/warehouseService";
 import { useToast } from "../../context/ToastContext";
@@ -11,11 +11,11 @@ import DataTable from "../../components/common/DataTable";
 
 const STATUS_BADGE = { "On Duty": "success", "Off Duty": "neutral", "On Leave": "warning" };
 const SHIFTS = ["Morning Shift (06:00 AM - 02:30 PM)", "General Shift (09:00 AM - 05:30 PM)", "Evening Shift (02:00 PM - 10:30 PM)", "Night Shift (10:00 PM - 06:00 AM)"];
-const TASK_TYPES = ["Picking", "Packing & Staging", "Forklift Operation", "Inventory Audit", "Bay Loading"];
+const TASK_TYPES = ["Picking", "Packing", "Dispatch"];
 const PRIORITIES = ["High", "Normal", "Low"];
 
 const EMPTY_WORKER = { name: "", role: "", phone: "", email: "", password: "", shift: SHIFTS[1] };
-const EMPTY_TASK = { assignedToWorkerId: "", taskType: TASK_TYPES[0], priority: PRIORITIES[1], dueDate: "", notes: "" };
+const EMPTY_TASK = { assignedToWorkerId: "", taskType: TASK_TYPES[0], priority: PRIORITIES[1], dueDate: "", notes: "", allocationId: "", items: [] };
 
 function WorkerCard({ worker }) {
   return (
@@ -61,6 +61,7 @@ export default function WarehouseWorkers() {
   const [loading, setLoading] = useState(true);
   const [addOpen, setAddOpen] = useState(false);
   const [assignOpen, setAssignOpen] = useState(false);
+  const [allocations, setAllocations] = useState([]);
   const [workerForm, setWorkerForm] = useState(EMPTY_WORKER);
   const [taskForm, setTaskForm] = useState(EMPTY_TASK);
   const [saving, setSaving] = useState(false);
@@ -68,6 +69,17 @@ export default function WarehouseWorkers() {
   useEffect(() => {
     warehouseService.getWorkers().then(setWorkers).finally(() => setLoading(false));
   }, []);
+
+  const handleOpenAssign = async () => {
+    setTaskForm(EMPTY_TASK);
+    setAssignOpen(true);
+    try {
+      const res = await warehouseService.getAllocations();
+      setAllocations(res.activeAllocations || []);
+    } catch (err) {
+      console.warn("Failed to load allocations:", err);
+    }
+  };
 
   const handleAddWorker = async (e) => {
     e.preventDefault();
@@ -100,8 +112,11 @@ export default function WarehouseWorkers() {
       setAssignOpen(false);
       setTaskForm(EMPTY_TASK);
       toast.success(`Task ${task.id} assigned to ${worker?.name}.`);
-    } catch { toast.error("Failed to assign task."); }
-    finally { setSaving(false); }
+    } catch (err) {
+      toast.error(err?.detail || err?.message || "Failed to assign task.");
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -109,7 +124,7 @@ export default function WarehouseWorkers() {
       <div className="flex items-center justify-between flex-wrap gap-4">
         <PageHeader title="Workers" subtitle="Manage your warehouse worker team — add, assign, and monitor tasks." />
         <div className="flex gap-3">
-          <Button variant="ghost" size="sm" icon={ClipboardList} onClick={() => { setTaskForm(EMPTY_TASK); setAssignOpen(true); }}>Assign Task</Button>
+          <Button variant="ghost" size="sm" icon={ClipboardList} onClick={handleOpenAssign}>Assign Task</Button>
           <Button variant="primary" size="sm" icon={UserPlus} onClick={() => { setWorkerForm(EMPTY_WORKER); setAddOpen(true); }}>Add Worker</Button>
         </div>
       </div>
@@ -173,6 +188,34 @@ export default function WarehouseWorkers() {
               ))}
             </select>
           </div>
+          {allocations.length > 0 && (
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Order Allocation Reference</label>
+              <select
+                value={taskForm.allocationId || ""}
+                onChange={(e) => {
+                  const val = e.target.value ? Number(e.target.value) : "";
+                  const sel = allocations.find((a) => a.id === val);
+                  setTaskForm((p) => ({
+                    ...p,
+                    allocationId: val,
+                    items: sel?.items?.map((it) => ({
+                      product_id: it.productId || sel.orderId,
+                      quantity: it.quantity || sel.allocatedQuantity,
+                    })) || [],
+                  }));
+                }}
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="">— Auto-select from active allocations —</option>
+                {allocations.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    Allocation #{a.id} — {a.productName} ({a.allocatedQuantity} units)
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Task Type</label>
             <select value={taskForm.taskType} onChange={(e) => setTaskForm((p) => ({ ...p, taskType: e.target.value }))}

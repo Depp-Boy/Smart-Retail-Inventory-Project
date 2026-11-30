@@ -1,4 +1,4 @@
-﻿from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager
 from fastapi import FastAPI, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -14,6 +14,19 @@ async def lifespan(app: FastAPI):
     get_engine()
     if get_settings().MONGODB_URL:
         AuditLogService.initialize()
+
+    # In development mode, ensure demo accounts are automatically provisioned
+    settings = get_settings()
+    if not settings.is_production:
+        try:
+            from app.database.session import SessionLocal
+            from app.services.auth_service import AuthService
+            with SessionLocal() as db:
+                AuthService.seed_demo_accounts(db)
+        except Exception as e:
+            import logging
+            logging.getLogger(__name__).warning("Dev demo provisioning skipped: %s", e)
+
     yield
     # Application shutdown: dispose PostgreSQL pool & close MongoDB client cleanly
     AuditLogService.close_client()

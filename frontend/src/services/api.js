@@ -77,8 +77,8 @@ export const authApi = {
   getMe: () =>
     get('/auth/me'),
 
-  updateProfile: (name, phone) =>
-    put('/auth/profile', { name, phone }),
+  updateProfile: (nameOrPayload, phone) =>
+    put('/auth/profile', typeof nameOrPayload === 'object' && nameOrPayload !== null ? nameOrPayload : { name: nameOrPayload, phone }),
 
   changePassword: (current_password, new_password) =>
     post('/auth/change-password', { current_password, new_password }),
@@ -96,6 +96,8 @@ export const locationsApi = {
   listWarehouses: (params) => get('/locations/warehouses', params),
   listShops: (params) => get('/locations/shops', params),
   getById: (id) => get(`/locations/${id}`),
+  create: (payload) => post('/locations', payload),
+  update: (id, payload) => put(`/locations/${id}`, payload),
 };
 
 // ─── Warehouses ───────────────────────────────────────────────────────────────
@@ -197,12 +199,27 @@ export const workersApi = {
 export const forecastsApi = {
   list: (params) => get('/forecasts', params),
   generate: (payload) => post('/forecasts/generate', payload),
-  getReorderRecommendation: (shopId, productId, period) =>
+  getReorderRecommendation: (shopId, productId, period, historyDays = 30) =>
     get('/forecasts/reorder-recommendation', {
       shop_id: shopId,
       product_id: productId,
       period,
+      history_days: historyDays,
     }),
+  getStockHealth: (shopId, productId, historyDays = 30) =>
+    get('/forecasts/stock-health', {
+      shop_id: shopId,
+      product_id: productId,
+      history_days: historyDays,
+    }),
+};
+
+// ─── Stock Transfers ──────────────────────────────────────────────────────────
+export const stockTransfersApi = {
+  list: (params) => get('/stock-transfers', params),
+  getById: (id) => get(`/stock-transfers/${id}`),
+  create: (payload) => post('/stock-transfers', payload),
+  updateStatus: (id, status) => patch(`/stock-transfers/${id}/status`, { status }),
 };
 
 // ─── Alerts ───────────────────────────────────────────────────────────────────
@@ -211,6 +228,27 @@ export const alertsApi = {
   create: (payload) => post('/alerts', payload),
   markRead: (id) => patch(`/alerts/${id}/read`, {}),
   dismiss: (id) => patch(`/alerts/${id}/dismiss`, {}),
+};
+
+// ─── Users (Admin) ────────────────────────────────────────────────────────────
+export const usersApi = {
+  list: (params) => get('/users', params),
+  getById: (id) => get(`/users/${id}`),
+  create: (payload) => post('/users', payload),
+  update: (id, payload) => put(`/users/${id}`, payload),
+};
+
+// ─── Audit (MongoDB) ──────────────────────────────────────────────────────────
+export const auditApi = {
+  list: (params) => get('/audit', params),
+  health: () => get('/audit/health'),
+};
+
+// ─── System Health ────────────────────────────────────────────────────────────
+export const healthApi = {
+  getHealth: () => get('/health'),
+  getDbHealth: () => get('/health/db'),
+  getAuditHealth: () => get('/audit/health'),
 };
 
 // ─── Default export (namespace object) ───────────────────────────────────────
@@ -227,7 +265,11 @@ const api = {
   dispatches: dispatchesApi,
   workers: workersApi,
   forecasts: forecastsApi,
+  stockTransfers: stockTransfersApi,
   alerts: alertsApi,
+  users: usersApi,
+  audit: auditApi,
+  health: healthApi,
 };
 
 export default api;

@@ -427,33 +427,170 @@ export const warehouseService = {
   },
 
   async assignTask(taskForm) {
+    const whId = getCurrentWarehouseId();
     const workerId = Number(taskForm.assignedToWorkerId);
-    const result = await api.workers.createTask({
+
+    // Normalize task_type to PICKING, PACKING, or DISPATCH
+    let taskType = 'PICKING';
+    const tt = (taskForm.taskType || '').toUpperCase();
+    if (tt.includes('PACK')) taskType = 'PACKING';
+    else if (tt.includes('DISPATCH') || tt.includes('LOAD')) taskType = 'DISPATCH';
+    else taskType = 'PICKING';
+
+    // Normalize priority to LOW, NORMAL, or HIGH
+    const p = (taskForm.priority || 'NORMAL').toUpperCase();
+    const priority = ['LOW', 'NORMAL', 'HIGH'].includes(p) ? p : 'NORMAL';
+
+    // Resolve allocation and items
+    let allocationId = taskForm.allocationId ? Number(taskForm.allocationId) : null;
+    let items = [];
+
+    if (Array.isArray(taskForm.items) && taskForm.items.length > 0) {
+      items = taskForm.items
+        .filter((it) => it && (it.productId || it.product_id))
+        .map((it) => ({
+          product_id: Number(it.productId || it.product_id),
+          quantity: Number(it.quantity || it.requestedQuantity || 1),
+        }));
+    }
+
+    // If items or allocationId are missing, resolve from active warehouse allocations
+    if (!allocationId || items.length === 0) {
+      try {
+        const allocations = await api.allocations.listByWarehouse(whId);
+        const activeAllocations = (allocations || []).filter(
+          (a) => a.status === 'ALLOCATED' || a.status === 'RESERVED' || a.status === 'PENDING'
+        );
+        const targetAlloc = allocationId
+          ? activeAllocations.find((a) => a.allocation_id === allocationId) || allocations?.find((a) => a.allocation_id === allocationId)
+          : activeAllocations[0] || allocations?.[0];
+
+        if (targetAlloc) {
+          allocationId = targetAlloc.allocation_id;
+          if (items.length === 0 && targetAlloc.product_id) {
+            items = [
+              {
+                product_id: Number(targetAlloc.product_id),
+                quantity: Number(targetAlloc.allocated_quantity || 1),
+              },
+            ];
+          }
+        }
+      } catch (err) {
+        console.warn('Failed to resolve warehouse allocations for task:', err);
+      }
+    }
+
+    const payload = {
       assigned_worker_id: workerId,
-      task_type: (taskForm.taskType || 'PICKING').toUpperCase(),
-      priority: (taskForm.priority || 'NORMAL').toUpperCase(),
-      allocation_id: Number(taskForm.allocationId || 1),
-      instructions: taskForm.instructions || 'Standard processing order.',
-      items: [],
-    });
+      task_type: taskType,
+      priority,
+      allocation_id: allocationId || 1,
+      instructions: taskForm.notes || taskForm.instructions || 'Standard processing order.',
+      items,
+    };
+
+    if (taskForm.dueDate) {
+      payload.due_at = new Date(taskForm.dueDate).toISOString();
+    }
+
+    const result = await api.workers.createTask(payload);
     return {
       id: `TSK-0${result.task_id}`,
       taskId: result.task_id,
       ...taskForm,
       status: 'Pending',
+      items: result.items || [],
     };
   },
 
   // --- Analytics ---
   async getAnalytics() {
+    const whId = getCurrentWarehouseId();
+    const [ordersRes, dispatchesRes, summaryRes] = await Promise.allSettled([
+      api.orders.listByWarehouse(whId).catch(() => []),
+      api.dispatches.listByWarehouse(whId).catch(() => []),
+      api.inventory.getSummary(whId).catch(() => null),
+    ]);
+
+    const orders = ordersRes.status === 'fulfilled' && Array.isArray(ordersRes.value) ? ordersRes.value : [];
+    const dispatches = dispatchesRes.status === 'fulfilled' && Array.isArray(dispatchesRes.value) ? dispatchesRes.value : [];
+    const summary = summaryRes.status === 'fulfilled' ? summaryRes.value : null;
+
+    const totalOrdersReceived = orders.length;
+    const fulfilledOrders = orders.filter((o) =>
+      ['DELIVERED', 'SHIPPED', 'COMPLETED', 'DISPATCHED'].includes((o.status || '').toUpperCase())
+    ).length;
+    const rejectedRequests = orders.filter((o) =>
+      ['REJECTED', 'CANCELLED'].includes((o.status || '').toUpperCase())
+    ).length;
+
+    // Genuine fulfillmentRate
+    const fulfillmentRate = totalOrdersReceived > 0
+      ? Number(((fulfilledOrders / totalOrdersReceived) * 100).toFixed(1))
+      : 100.0;
+
+    // Genuine avgDispatchHours / avgTurnaroundHours calculated from real dispatch timestamps
+    let turnaroundTotalHours = 0;
+    let turnaroundCount = 0;
+    for (const d of dispatches) {
+      if (d.dispatched_at && d.created_at) {
+        const diffMs = new Date(d.dispatched_at) - new Date(d.created_at);
+        if (diffMs > 0) {
+          turnaroundTotalHours += diffMs / (1000 * 60 * 60);
+          turnaroundCount += 1;
+        }
+      }
+    }
+    const avgTurnaroundHours = turnaroundCount > 0
+      ? Number((turnaroundTotalHours / turnaroundCount).toFixed(1))
+      : 0.0;
+
+    const storageUtilizationMessage =
+      'Storage capacity metric requires maximum cubic volume or pallet capacity in the locations schema. The current database schema tracks physical item stock without facility volumetric limits.';
+
+    const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const currentMonthIdx = new Date().getMonth();
+    const monthlyThroughput = [];
+    for (let i = 5; i >= 0; i--) {
+      const targetMonth = (currentMonthIdx - i + 12) % 12;
+      const mName = monthNames[targetMonth];
+      const mOrders = orders.filter((o) => {
+        const d = o.order_date || o.created_at;
+        return d && new Date(d).getMonth() === targetMonth;
+      });
+      const mReceived = mOrders.length;
+      const mFulfilled = mOrders.filter((o) =>
+        ['DELIVERED', 'SHIPPED', 'COMPLETED', 'DISPATCHED'].includes((o.status || '').toUpperCase())
+      ).length;
+      monthlyThroughput.push({
+        month: mName,
+        received: mReceived,
+        fulfilled: mFulfilled,
+        turnaroundHrs: avgTurnaroundHours,
+      });
+    }
+
+    const rejectionReasons = [
+      { reason: 'Stock Unavailable', count: rejectedRequests, percentage: rejectedRequests > 0 ? 100 : 0 },
+    ];
+
     return {
-      fulfillmentRate: 98.4,
-      avgDispatchHours: 3.2,
-      onTimeDeliveryRate: 96.8,
-      stockTurnoverRatio: 4.8,
-      totalOrdersProcessed: 1420,
-      totalDispatchesCount: 980,
-      inventoryAccuracy: 99.2,
+      fulfillmentRate,
+      avgDispatchHours: avgTurnaroundHours,
+      storageUtilization: 'Not Configured (Requires Facility Capacity Schema)',
+      metrics: {
+        totalOrdersReceived,
+        fulfilledOrders,
+        fulfillmentRate,
+        rejectedRequests,
+        avgTurnaroundHours,
+        activeCatalogCount: summary?.total_skus != null ? `${summary.total_skus} SKUs` : 'Active SKUs',
+        inventoryTurnoverRate: summary?.total_skus != null ? `${summary.total_skus} SKUs` : 'Active SKUs',
+        storageUtilizationMessage,
+      },
+      monthlyThroughput,
+      rejectionReasons,
     };
   },
 
@@ -475,20 +612,113 @@ export const warehouseService = {
     return this.getNotifications();
   },
 
+  // --- Stock Transfers ---
+  async getStockTransfers(params = {}) {
+    const whId = getCurrentWarehouseId();
+    const [transfers, locations, products] = await Promise.all([
+      api.stockTransfers.list(params).catch(() => []),
+      api.locations.list({ limit: 100 }).catch(() => []),
+      api.products.list({ limit: 200 }).catch(() => []),
+    ]);
+
+    const locMap = new Map();
+    for (const l of locations || []) locMap.set(l.location_id, l);
+
+    const prodMap = new Map();
+    for (const p of products || []) prodMap.set(p.product_id, p);
+
+    return (transfers || []).map((t) => {
+      const src = locMap.get(t.source_location_id);
+      const dst = locMap.get(t.destination_location_id);
+      const prod = prodMap.get(t.product_id);
+
+      return {
+        id: t.transfer_id,
+        transferId: t.transfer_id,
+        sourceLocationId: t.source_location_id,
+        sourceLocationName: src ? src.location_name : `Facility #${t.source_location_id}`,
+        sourceLocationType: src?.location_type || 'WAREHOUSE',
+        destinationLocationId: t.destination_location_id,
+        destinationLocationName: dst ? dst.location_name : `Facility #${t.destination_location_id}`,
+        destinationLocationType: dst?.location_type || 'WAREHOUSE',
+        productId: t.product_id,
+        productName: prod ? prod.product_name : `Product #${t.product_id}`,
+        sku: prod?.sku || `SKU-${t.product_id}`,
+        unit: prod?.unit || 'Units',
+        quantity: Number(t.quantity),
+        status: (t.status || 'PENDING').toUpperCase(),
+        transferDate: t.transfer_date ? new Date(t.transfer_date).toLocaleString() : '—',
+        isCurrentWarehouseSource: t.source_location_id === whId,
+        isCurrentWarehouseDestination: t.destination_location_id === whId,
+      };
+    });
+  },
+
+  async createStockTransfer(transferPayload) {
+    return api.stockTransfers.create({
+      source_location_id: Number(transferPayload.sourceLocationId),
+      destination_location_id: Number(transferPayload.destinationLocationId),
+      product_id: Number(transferPayload.productId),
+      quantity: Number(transferPayload.quantity),
+    });
+  },
+
+  async dispatchStockTransfer(transferId) {
+    return api.stockTransfers.updateStatus(transferId, 'IN_TRANSIT');
+  },
+
+  async receiveStockTransfer(transferId) {
+    return api.stockTransfers.updateStatus(transferId, 'COMPLETED');
+  },
+
+  async cancelStockTransfer(transferId) {
+    return api.stockTransfers.updateStatus(transferId, 'CANCELLED');
+  },
+
   // --- Settings ---
   async getSettings() {
+    const whId = getCurrentWarehouseId();
+    const [profile, location] = await Promise.all([
+      api.auth.getMe().catch(() => null),
+      whId ? api.locations.getById(whId).catch(() => null) : null,
+    ]);
+
+    let savedLocal = {};
+    try {
+      savedLocal = JSON.parse(localStorage.getItem(`stocksense_wh_settings_${whId}`) || '{}') || {};
+    } catch {
+      savedLocal = {};
+    }
+
     return {
-      warehouseName: 'Apex Central Logistics Hub',
-      operatingHours: '24/7 Operations',
-      temperatureControlled: true,
-      autoDispatchStaging: true,
-      alertLowStockThreshold: 50,
-      contactEmail: 'manager@demo.com',
-      contactPhone: '+91 80 2345 6789',
+      warehouseId: whId,
+      warehouseName: location?.location_name || 'Apex Central Logistics Hub',
+      code: `WH-0${whId || 1}`,
+      managerName: profile?.name || 'Warehouse Manager',
+      phone: profile?.phone || '+91 80 2345 6789',
+      email: profile?.email || 'manager@demo.com',
+      operatingHours: savedLocal.operatingHours || '24/7 Operations',
+      address: location?.address || 'Industrial Area, Sector 5, Bangalore',
+      city: savedLocal.city || 'Bengaluru',
+      state: savedLocal.state || 'Karnataka',
+      pincode: savedLocal.pincode || '560058',
+      totalCapacitySqFt: savedLocal.totalCapacitySqFt || 45000,
+      maxPalletsCapacity: savedLocal.maxPalletsCapacity || 1200,
+      autoNotifyManagers: savedLocal.autoNotifyManagers ?? true,
+      partialAllocationAllowed: savedLocal.partialAllocationAllowed ?? true,
     };
   },
 
   async updateSettings(settings) {
+    const whId = getCurrentWarehouseId();
+    if (settings.managerName || settings.phone) {
+      await api.auth.updateProfile({
+        name: settings.managerName?.trim(),
+        phone: settings.phone?.trim(),
+      }).catch((err) => console.warn('Manager profile update warning:', err));
+    }
+
+    localStorage.setItem(`stocksense_wh_settings_${whId}`, JSON.stringify(settings));
     return settings;
   },
 };
