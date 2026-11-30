@@ -38,6 +38,8 @@ class Settings(BaseSettings):
     )
     MONGODB_CONNECT_TIMEOUT_MS: int = Field(default=3000, ge=500, le=30000)
     MONGODB_SERVER_SELECTION_TIMEOUT_MS: int = Field(default=3000, ge=500, le=30000)
+    MONGODB_FAILURE_COOLDOWN_SECONDS: int = Field(default=30, ge=0, le=600)
+    DATABASE_CONNECT_TIMEOUT_SECONDS: int = Field(default=5, ge=1, le=60)
 
     # Application
     APP_NAME: str = "Smart Retail Inventory Management System"

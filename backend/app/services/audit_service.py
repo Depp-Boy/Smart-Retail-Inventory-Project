@@ -1,6 +1,7 @@
 import logging
 import re
 import threading
+import time
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
@@ -119,18 +120,59 @@ class AuditLogService:
     _client: Any = None
     _client_uri: Optional[str] = None
     _indexes_ready: bool = False
+    _unavailable_until: float = 0.0
+    _consecutive_failures: int = 0
+    _failed_events_count: int = 0
+    _last_error: Optional[str] = None
 
     @classmethod
     def _create_mongo_client(cls, mongodb_url: str, connect_timeout_ms: int, server_selection_timeout_ms: int) -> Any:
         from pymongo import MongoClient
 
-        return MongoClient(
-            mongodb_url,
-            connectTimeoutMS=connect_timeout_ms,
-            serverSelectionTimeoutMS=server_selection_timeout_ms,
-            socketTimeoutMS=max(connect_timeout_ms, server_selection_timeout_ms),
-            tz_aware=True,
-        )
+        kwargs: Dict[str, Any] = {
+            "connectTimeoutMS": connect_timeout_ms,
+            "serverSelectionTimeoutMS": server_selection_timeout_ms,
+            "socketTimeoutMS": max(connect_timeout_ms, server_selection_timeout_ms),
+            "tz_aware": True,
+            "retryWrites": True,
+            "appName": "stocksense-backend",
+        }
+        lowered_url = mongodb_url.lower()
+        if lowered_url.startswith("mongodb+srv://") or "tls=true" in lowered_url or "ssl=true" in lowered_url:
+            try:
+                import certifi
+
+                kwargs["tlsCAFile"] = certifi.where()
+            except ImportError:
+                pass
+
+        return MongoClient(mongodb_url, **kwargs)
+
+    @classmethod
+    def _mark_available(cls) -> None:
+        with cls._lock:
+            cls._unavailable_until = 0.0
+            cls._consecutive_failures = 0
+            cls._last_error = None
+
+    @classmethod
+    def _mark_unavailable(cls, exc: Exception, count_failed_event: bool = False) -> Tuple[str, float]:
+        settings = get_settings()
+        cooldown = float(getattr(settings, "MONGODB_FAILURE_COOLDOWN_SECONDS", 30))
+        err = _safe_error_message(exc)
+        with cls._lock:
+            cls._consecutive_failures += 1
+            if count_failed_event:
+                cls._failed_events_count += 1
+            cls._last_error = err
+            cls._unavailable_until = time.monotonic() + cooldown if cooldown > 0 else 0.0
+        return err, cooldown
+
+    @classmethod
+    def _remaining_cooldown_seconds(cls) -> float:
+        with cls._lock:
+            remaining = cls._unavailable_until - time.monotonic()
+            return round(remaining, 2) if remaining > 0 else 0.0
 
     @classmethod
     def get_client(cls) -> Optional[Any]:
@@ -158,6 +200,9 @@ class AuditLogService:
             )
             cls._client_uri = mongodb_url
             cls._indexes_ready = False
+            cls._unavailable_until = 0.0
+            cls._consecutive_failures = 0
+            cls._last_error = None
             return cls._client
 
     @classmethod
@@ -167,6 +212,10 @@ class AuditLogService:
             cls._client = client
             cls._client_uri = uri
             cls._indexes_ready = False
+            cls._unavailable_until = 0.0
+            cls._consecutive_failures = 0
+            cls._failed_events_count = 0
+            cls._last_error = None
 
     @classmethod
     def close_client(cls) -> None:
@@ -180,9 +229,13 @@ class AuditLogService:
             cls._client = None
             cls._client_uri = None
             cls._indexes_ready = False
+            cls._unavailable_until = 0.0
+            cls._consecutive_failures = 0
+            cls._failed_events_count = 0
+            cls._last_error = None
 
     @classmethod
-    def _get_collection(cls) -> Optional[Any]:
+    def _get_collection(cls, ensure_idx: bool = True) -> Optional[Any]:
         client = cls.get_client()
         if client is None:
             return None
@@ -190,7 +243,8 @@ class AuditLogService:
         db_name = getattr(settings, "MONGODB_DB_NAME", "smart_retail_audit") or "smart_retail_audit"
         col_name = getattr(settings, "MONGODB_COLLECTION_NAME", "audit_logs") or "audit_logs"
         collection = client[db_name][col_name]
-        cls.ensure_indexes(collection)
+        if ensure_idx:
+            cls.ensure_indexes(collection)
         return collection
 
     @classmethod
@@ -238,25 +292,43 @@ class AuditLogService:
                 "database": db_name,
                 "collection": col_name,
                 "error": "MONGODB_URL is not configured.",
+                "degraded": False,
+                "consecutive_failures": 0,
+                "failed_events_count": cls._failed_events_count,
+                "retry_after_seconds": 0.0,
             }
 
         try:
             client.admin.command("ping")
+            cls._mark_available()
             return {
                 "configured": True,
                 "connected": True,
                 "database": db_name,
                 "collection": col_name,
+                "degraded": False,
+                "consecutive_failures": 0,
+                "failed_events_count": cls._failed_events_count,
+                "retry_after_seconds": 0.0,
             }
         except Exception as exc:
-            err = _safe_error_message(exc)
-            logger.warning("MongoDB audit ping failed: %s", err)
+            err, _ = cls._mark_unavailable(exc, count_failed_event=False)
+            retry_after = cls._remaining_cooldown_seconds()
+            logger.warning(
+                "MongoDB audit ping failed (retrying automatically after %.1fs): %s",
+                retry_after,
+                err,
+            )
             return {
                 "configured": True,
                 "connected": False,
                 "database": db_name,
                 "collection": col_name,
                 "error": err,
+                "degraded": True,
+                "consecutive_failures": cls._consecutive_failures,
+                "failed_events_count": cls._failed_events_count,
+                "retry_after_seconds": retry_after,
             }
 
     @classmethod
@@ -315,13 +387,47 @@ class AuditLogService:
             idempotency_key=idempotency_key,
         )
 
-        try:
-            collection = cls._get_collection()
-        except Exception as exc:
+        remaining_cooldown = cls._remaining_cooldown_seconds()
+        if remaining_cooldown > 0:
+            with cls._lock:
+                cls._failed_events_count += 1
+                last_err = cls._last_error or "MongoDB audit store unreachable"
             logger.warning(
-                "MongoDB audit store unavailable; PostgreSQL transaction preserved. Event=%s Error=%s",
+                "MongoDB audit store unavailable (cooldown %.1fs remaining); audit event NOT persisted "
+                "(PostgreSQL commit preserved). Event=%s Entity=%s:%s Actor=%s LastError=%s",
+                remaining_cooldown,
                 document["event_type"],
-                _safe_error_message(exc),
+                document["entity_type"],
+                document["entity_id"],
+                document["actor_id"],
+                last_err,
+            )
+            return False
+
+        try:
+            collection = cls._get_collection(ensure_idx=False)
+        except TypeError:
+            # Compatibility with monkeypatched _get_collection() taking no arguments
+            try:
+                collection = cls._get_collection()
+            except Exception as exc:
+                err, cooldown = cls._mark_unavailable(exc, count_failed_event=True)
+                logger.warning(
+                    "MongoDB audit store unavailable; audit event NOT persisted (PostgreSQL commit preserved; "
+                    "retry in %.1fs). Event=%s Error=%s",
+                    cooldown,
+                    document["event_type"],
+                    err,
+                )
+                return False
+        except Exception as exc:
+            err, cooldown = cls._mark_unavailable(exc, count_failed_event=True)
+            logger.warning(
+                "MongoDB audit store unavailable; audit event NOT persisted (PostgreSQL commit preserved; "
+                "retry in %.1fs). Event=%s Error=%s",
+                cooldown,
+                document["event_type"],
+                err,
             )
             return False
 
@@ -339,14 +445,22 @@ class AuditLogService:
             if idempotency_key:
                 existing = collection.find_one({"idempotency_key": str(idempotency_key)})
                 if existing is not None:
+                    cls._mark_available()
                     return True
             collection.insert_one(document)
+            cls._mark_available()
+            cls.ensure_indexes(collection)
             return True
         except Exception as exc:
+            err, cooldown = cls._mark_unavailable(exc, count_failed_event=True)
             logger.warning(
-                "MongoDB audit insert failed non-critically (PostgreSQL commit preserved). Event=%s Error=%s",
+                "MongoDB audit insert failed; audit event NOT persisted (PostgreSQL commit preserved; "
+                "retry in %.1fs). Event=%s Entity=%s:%s Error=%s",
+                cooldown,
                 document["event_type"],
-                _safe_error_message(exc),
+                document["entity_type"],
+                document["entity_id"],
+                err,
             )
             return False
 
@@ -367,7 +481,7 @@ class AuditLogService:
         Query MongoDB audit logs with filtering and pagination.
         Raises RuntimeError if MongoDB is unconfigured or unreachable.
         """
-        collection = cls._get_collection()
+        collection = cls._get_collection(ensure_idx=False)
         if collection is None:
             raise RuntimeError("MongoDB audit log store is not configured.")
 
@@ -427,6 +541,8 @@ class AuditLogService:
                         "details": _sanitize_value(doc.get("details") or {}),
                     }
                 )
+            cls._mark_available()
             return total, items
         except Exception as exc:
-            raise RuntimeError(f"Failed to query MongoDB audit logs: {_safe_error_message(exc)}") from exc
+            err, _ = cls._mark_unavailable(exc, count_failed_event=False)
+            raise RuntimeError(f"Failed to query MongoDB audit logs: {err}") from exc

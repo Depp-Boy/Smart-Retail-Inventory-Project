@@ -18,7 +18,8 @@ def get_engine() -> Engine:
         settings = get_settings()
         connect_args: Dict[str, Any] = {}
         
-        # Enforce SSL for remote PostgreSQL/Supabase instances
+        # Enforce SSL and bounded connect timeout for remote PostgreSQL/Supabase instances
+        connect_args["connect_timeout"] = getattr(settings, "DATABASE_CONNECT_TIMEOUT_SECONDS", 5)
         if "localhost" not in settings.DATABASE_URL and "127.0.0.1" not in settings.DATABASE_URL:
             connect_args["sslmode"] = "require"
 

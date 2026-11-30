@@ -28,3 +28,7 @@ class AuditHealthResponse(BaseModel):
     database: str
     collection: str
     error: Optional[str] = None
+    degraded: bool = False
+    consecutive_failures: int = 0
+    failed_events_count: int = 0
+    retry_after_seconds: float = 0.0

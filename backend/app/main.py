@@ -10,13 +10,29 @@ from app.api.router import api_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    import logging
+
+    logger = logging.getLogger(__name__)
+    settings = get_settings()
+
     # Application startup: initialize PostgreSQL engine & optional MongoDB audit client
     get_engine()
-    if get_settings().MONGODB_URL:
-        AuditLogService.initialize()
+    if (settings.MONGODB_URL or "").strip():
+        mongo_status = AuditLogService.initialize()
+        if mongo_status.get("connected"):
+            logger.info(
+                "MongoDB audit store connected (%s.%s).",
+                mongo_status.get("database"),
+                mongo_status.get("collection"),
+            )
+        else:
+            logger.warning(
+                "MongoDB audit store unavailable at startup; continuing with PostgreSQL as primary database. "
+                "Audit writes will report failure and retry automatically after cooldown. Error=%s",
+                mongo_status.get("error"),
+            )
 
     # In development mode, ensure demo accounts are automatically provisioned
-    settings = get_settings()
     if not settings.is_production:
         try:
             from app.database.session import SessionLocal
@@ -24,8 +40,7 @@ async def lifespan(app: FastAPI):
             with SessionLocal() as db:
                 AuthService.seed_demo_accounts(db)
         except Exception as e:
-            import logging
-            logging.getLogger(__name__).warning("Dev demo provisioning skipped: %s", e)
+            logger.warning("Dev demo provisioning skipped (PostgreSQL unavailable or already seeded): %s", e)
 
     yield
     # Application shutdown: dispose PostgreSQL pool & close MongoDB client cleanly

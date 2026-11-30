@@ -339,3 +339,60 @@ def test_no_success_audit_on_postgres_failure_and_duplicate_prevention(
     assert client.post(f"/api/v1/allocations/{alloc_id}/cancel", headers=auth_headers("manager")).status_code == 200
     assert client.post(f"/api/v1/allocations/{alloc_id}/cancel", headers=auth_headers("manager")).status_code == 200
     assert col.count_documents({"event_type": "ALLOCATION_CANCELLED", "entity_id": alloc_id}) == 1
+
+
+def test_atlas_srv_client_enables_certifi_tls_ca_file():
+    """Verify mongodb+srv:// Atlas URIs pass certifi tlsCAFile and retryWrites to PyMongo."""
+    captured = {}
+
+    def fake_mongo_client(uri, **kwargs):
+        captured["uri"] = uri
+        captured["kwargs"] = kwargs
+        return MagicMock()
+
+    with patch("pymongo.MongoClient", side_effect=fake_mongo_client):
+        AuditLogService._create_mongo_client(
+            mongodb_url="mongodb+srv://user:pass@cluster.example.mongodb.net/",
+            connect_timeout_ms=3000,
+            server_selection_timeout_ms=3000,
+        )
+
+    assert captured["kwargs"]["retryWrites"] is True
+    assert captured["kwargs"]["tz_aware"] is True
+    assert captured["kwargs"]["appName"] == "stocksense-backend"
+    assert "tlsCAFile" in captured["kwargs"] and captured["kwargs"]["tlsCAFile"]
+
+
+def test_failure_cooldown_prevents_repeated_blocking_and_recovers():
+    """Verify unreachable MongoDB enters cooldown (avoiding repeated stalls), reports failure, and auto-recovers."""
+    fake_settings = Settings(
+        MONGODB_URL="mongodb://audituser:secret@localhost:27017",
+        MONGODB_DB_NAME="test_smart_retail_audit",
+        MONGODB_COLLECTION_NAME="audit_logs",
+        MONGODB_FAILURE_COOLDOWN_SECONDS=60,
+    )
+    broken_collection = MagicMock()
+    broken_collection.insert_one.side_effect = RuntimeError("ServerSelectionTimeoutError: timed out")
+
+    AuditLogService.close_client()
+    with patch("app.services.audit_service.get_settings", return_value=fake_settings):
+        with patch.object(AuditLogService, "_get_collection", return_value=broken_collection):
+            assert AuditLogService.log_event("SALE_CREATED", 1, "SALE", 10) is False
+            assert broken_collection.insert_one.call_count == 1
+            # Second event during cooldown fails fast without blocking on insert_one again
+            assert AuditLogService.log_event("SALE_CREATED", 1, "SALE", 11) is False
+            assert broken_collection.insert_one.call_count == 1
+            assert AuditLogService._failed_events_count == 2
+            assert AuditLogService._remaining_cooldown_seconds() > 0
+
+        # Once MongoDB becomes healthy again, ping() clears cooldown and writes resume
+        mock_client = mongomock.MongoClient(tz_aware=True)
+        AuditLogService.set_client_for_testing(mock_client, uri=fake_settings.MONGODB_URL)
+        AuditLogService._unavailable_until = 9999999999.0
+        health = AuditLogService.ping()
+        assert health["connected"] is True
+        assert health["degraded"] is False
+        assert health["retry_after_seconds"] == 0.0
+        assert AuditLogService.log_event("SALE_CREATED", 1, "SALE", 12) is True
+        assert mock_client["test_smart_retail_audit"]["audit_logs"].count_documents({"entity_id": 12}) == 1
+    AuditLogService.close_client()
