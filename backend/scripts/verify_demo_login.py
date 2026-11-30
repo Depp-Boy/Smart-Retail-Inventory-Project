@@ -11,8 +11,12 @@ import urllib.request
 ACCOUNTS = [
     ("admin@demo.com", "demo123", "ADMIN", "admin", "/admin/dashboard"),
     ("shop@demo.com", "demo123", "SHOP_OWNER", "shop", "/shop/dashboard"),
+    ("shop2@demo.com", "demo123", "SHOP_OWNER", "shop", "/shop/dashboard"),
+    ("shop3@demo.com", "demo123", "SHOP_OWNER", "shop", "/shop/dashboard"),
     ("manager@demo.com", "demo123", "WAREHOUSE_MANAGER", "warehouse", "/warehouse/dashboard"),
+    ("manager2@demo.com", "demo123", "WAREHOUSE_MANAGER", "warehouse", "/warehouse/dashboard"),
     ("worker@demo.com", "demo123", "WAREHOUSE_WORKER", "worker", "/worker/dashboard"),
+    ("worker2@demo.com", "demo123", "WAREHOUSE_WORKER", "worker", "/worker/dashboard"),
 ]
 
 BASE_URL = "http://127.0.0.1:8000/api/v1"

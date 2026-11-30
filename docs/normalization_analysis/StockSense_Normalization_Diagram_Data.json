@@ -1,0 +1,727 @@
+{
+  "system": "StockSense Smart Retail Inventory Management System",
+  "document_type": "DBMS Normalization Visual Diagram Data",
+  "version": "1.0.0",
+  "diagram_format_spec": {
+    "style": "Attribute Block Horizontal Layout with Curved Underlying Dependency Arrows",
+    "block_elements": {
+      "header": "Relation Name and Normal Form Status",
+      "attributes_row": "Contiguous horizontal cells with attribute names, PK underlined",
+      "dependency_arrows": "Underneath attribute row, directed arcs from determinant cell to dependent cells with FD labels"
+    }
+  },
+  "canonical_academic_pipeline": {
+    "title": "Canonical Replenishment Order Universal Relation Normalization (UNF to BCNF)",
+    "stages": [
+      {
+        "stage": "1NF",
+        "relation_name": "ORDER_1NF",
+        "status": "In 1NF, Violates 2NF (Partial Dependencies Exist)",
+        "attributes": [
+          {"name": "order_id", "is_pk": true},
+          {"name": "product_id", "is_pk": true},
+          {"name": "shop_id", "is_pk": false},
+          {"name": "shop_name", "is_pk": false},
+          {"name": "shop_address", "is_pk": false},
+          {"name": "order_date", "is_pk": false},
+          {"name": "product_name", "is_pk": false},
+          {"name": "category", "is_pk": false},
+          {"name": "unit", "is_pk": false},
+          {"name": "unit_price", "is_pk": false},
+          {"name": "quantity_requested", "is_pk": false},
+          {"name": "quantity_allocated", "is_pk": false}
+        ],
+        "functional_dependencies": [
+          {
+            "fd_label": "FD1",
+            "type": "FULL_KEY",
+            "determinant": ["order_id", "product_id"],
+            "dependents": ["quantity_requested", "quantity_allocated"],
+            "description": "Full primary key dependency"
+          },
+          {
+            "fd_label": "FD2",
+            "type": "PARTIAL_DEPENDENCY",
+            "determinant": ["order_id"],
+            "dependents": ["shop_id", "shop_name", "shop_address", "order_date"],
+            "description": "Partial dependency violating 2NF: non-key order attributes depend on order_id alone"
+          },
+          {
+            "fd_label": "FD3",
+            "type": "PARTIAL_DEPENDENCY",
+            "determinant": ["product_id"],
+            "dependents": ["product_name", "category", "unit", "unit_price"],
+            "description": "Partial dependency violating 2NF: catalog attributes depend on product_id alone"
+          },
+          {
+            "fd_label": "FD4",
+            "type": "TRANSITIVE_DEPENDENCY",
+            "determinant": ["shop_id"],
+            "dependents": ["shop_name", "shop_address"],
+            "description": "Transitive dependency: non-key shop_id determines shop details"
+          }
+        ]
+      },
+      {
+        "stage": "2NF",
+        "title": "Decomposition into 2NF (Partial Dependencies Removed)",
+        "relations": [
+          {
+            "relation_name": "ORDERS_2NF",
+            "status": "In 2NF, Violates 3NF (Transitive Dependency Exist)",
+            "attributes": [
+              {"name": "order_id", "is_pk": true},
+              {"name": "shop_id", "is_pk": false},
+              {"name": "shop_name", "is_pk": false},
+              {"name": "shop_address", "is_pk": false},
+              {"name": "order_date", "is_pk": false}
+            ],
+            "functional_dependencies": [
+              {
+                "fd_label": "FD1",
+                "type": "PRIMARY_KEY",
+                "determinant": ["order_id"],
+                "dependents": ["shop_id", "shop_name", "shop_address", "order_date"]
+              },
+              {
+                "fd_label": "FD2",
+                "type": "TRANSITIVE_DEPENDENCY",
+                "determinant": ["shop_id"],
+                "dependents": ["shop_name", "shop_address"],
+                "description": "Transitive dependency on non-key determinant shop_id violating 3NF"
+              }
+            ]
+          },
+          {
+            "relation_name": "PRODUCTS_2NF",
+            "status": "In 3NF / BCNF",
+            "attributes": [
+              {"name": "product_id", "is_pk": true},
+              {"name": "product_name", "is_pk": false},
+              {"name": "category", "is_pk": false},
+              {"name": "unit", "is_pk": false},
+              {"name": "unit_price", "is_pk": false}
+            ],
+            "functional_dependencies": [
+              {
+                "fd_label": "FD1",
+                "type": "PRIMARY_KEY",
+                "determinant": ["product_id"],
+                "dependents": ["product_name", "category", "unit", "unit_price"]
+              }
+            ]
+          },
+          {
+            "relation_name": "ORDER_ITEMS_2NF",
+            "status": "In 3NF / BCNF",
+            "attributes": [
+              {"name": "order_id", "is_pk": true, "is_fk": true},
+              {"name": "product_id", "is_pk": true, "is_fk": true},
+              {"name": "quantity_requested", "is_pk": false},
+              {"name": "quantity_allocated", "is_pk": false}
+            ],
+            "functional_dependencies": [
+              {
+                "fd_label": "FD1",
+                "type": "FULL_KEY",
+                "determinant": ["order_id", "product_id"],
+                "dependents": ["quantity_requested", "quantity_allocated"]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "stage": "3NF_and_BCNF",
+        "title": "Final 3NF / BCNF Decomposition (Transitive Dependencies Removed)",
+        "relations": [
+          {
+            "relation_name": "orders",
+            "status": "In BCNF",
+            "attributes": [
+              {"name": "order_id", "is_pk": true},
+              {"name": "shop_id", "is_pk": false, "is_fk": true},
+              {"name": "order_date", "is_pk": false}
+            ],
+            "functional_dependencies": [
+              {
+                "fd_label": "FD1",
+                "type": "PRIMARY_KEY",
+                "determinant": ["order_id"],
+                "dependents": ["shop_id", "order_date"]
+              }
+            ]
+          },
+          {
+            "relation_name": "locations (shops)",
+            "status": "In BCNF",
+            "attributes": [
+              {"name": "location_id", "is_pk": true},
+              {"name": "location_name", "is_pk": false},
+              {"name": "address", "is_pk": false}
+            ],
+            "functional_dependencies": [
+              {
+                "fd_label": "FD1",
+                "type": "PRIMARY_KEY",
+                "determinant": ["location_id"],
+                "dependents": ["location_name", "address"]
+              }
+            ]
+          },
+          {
+            "relation_name": "products",
+            "status": "In BCNF",
+            "attributes": [
+              {"name": "product_id", "is_pk": true},
+              {"name": "product_name", "is_pk": false},
+              {"name": "category", "is_pk": false},
+              {"name": "unit", "is_pk": false},
+              {"name": "unit_price", "is_pk": false}
+            ],
+            "functional_dependencies": [
+              {
+                "fd_label": "FD1",
+                "type": "PRIMARY_KEY",
+                "determinant": ["product_id"],
+                "dependents": ["product_name", "category", "unit", "unit_price"]
+              }
+            ]
+          },
+          {
+            "relation_name": "order_items",
+            "status": "In BCNF",
+            "attributes": [
+              {"name": "order_item_id", "is_pk": true},
+              {"name": "order_id", "is_pk": false, "is_fk": true},
+              {"name": "product_id", "is_pk": false, "is_fk": true},
+              {"name": "quantity_requested", "is_pk": false},
+              {"name": "quantity_allocated", "is_pk": false}
+            ],
+            "functional_dependencies": [
+              {
+                "fd_label": "FD1",
+                "type": "PRIMARY_KEY",
+                "determinant": ["order_item_id"],
+                "dependents": ["order_id", "product_id", "quantity_requested", "quantity_allocated"]
+              },
+              {
+                "fd_label": "FD2",
+                "type": "CANDIDATE_KEY",
+                "determinant": ["order_id", "product_id"],
+                "dependents": ["order_item_id", "quantity_requested", "quantity_allocated"]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "database_tables": [
+    {
+      "table_name": "locations",
+      "normal_form": "BCNF",
+      "attributes": [
+        {"name": "location_id", "is_pk": true},
+        {"name": "location_name", "is_pk": false},
+        {"name": "location_type", "is_pk": false},
+        {"name": "address", "is_pk": false},
+        {"name": "parent_location_id", "is_pk": false, "is_fk": true}
+      ],
+      "functional_dependencies": [
+        {
+          "fd_label": "FD1",
+          "determinant": ["location_id"],
+          "dependents": ["location_name", "location_type", "address", "parent_location_id"],
+          "type": "PRIMARY_KEY"
+        }
+      ]
+    },
+    {
+      "table_name": "users",
+      "normal_form": "BCNF",
+      "attributes": [
+        {"name": "user_id", "is_pk": true},
+        {"name": "name", "is_pk": false},
+        {"name": "email", "is_pk": false, "is_unique": true},
+        {"name": "password_hash", "is_pk": false},
+        {"name": "role", "is_pk": false},
+        {"name": "location_id", "is_pk": false, "is_fk": true},
+        {"name": "phone", "is_pk": false}
+      ],
+      "functional_dependencies": [
+        {
+          "fd_label": "FD1",
+          "determinant": ["user_id"],
+          "dependents": ["name", "email", "password_hash", "role", "location_id", "phone"],
+          "type": "PRIMARY_KEY"
+        },
+        {
+          "fd_label": "FD2",
+          "determinant": ["email"],
+          "dependents": ["user_id", "name", "password_hash", "role", "location_id", "phone"],
+          "type": "CANDIDATE_KEY"
+        }
+      ]
+    },
+    {
+      "table_name": "products",
+      "normal_form": "BCNF",
+      "attributes": [
+        {"name": "product_id", "is_pk": true},
+        {"name": "product_name", "is_pk": false},
+        {"name": "category", "is_pk": false},
+        {"name": "unit", "is_pk": false},
+        {"name": "price", "is_pk": false},
+        {"name": "reorder_threshold", "is_pk": false},
+        {"name": "sku", "is_pk": false, "is_unique": true},
+        {"name": "cost_price", "is_pk": false},
+        {"name": "description", "is_pk": false},
+        {"name": "storage_conditions", "is_pk": false}
+      ],
+      "functional_dependencies": [
+        {
+          "fd_label": "FD1",
+          "determinant": ["product_id"],
+          "dependents": ["product_name", "category", "unit", "price", "reorder_threshold", "sku", "cost_price", "description", "storage_conditions"],
+          "type": "PRIMARY_KEY"
+        },
+        {
+          "fd_label": "FD2",
+          "determinant": ["sku"],
+          "dependents": ["product_id", "product_name", "category", "unit", "price", "reorder_threshold", "cost_price", "description", "storage_conditions"],
+          "type": "CANDIDATE_KEY"
+        }
+      ]
+    },
+    {
+      "table_name": "inventory",
+      "normal_form": "BCNF",
+      "attributes": [
+        {"name": "inventory_id", "is_pk": true},
+        {"name": "location_id", "is_pk": false, "is_composite_uk": true, "is_fk": true},
+        {"name": "product_id", "is_pk": false, "is_composite_uk": true, "is_fk": true},
+        {"name": "quantity", "is_pk": false},
+        {"name": "reserved_quantity", "is_pk": false},
+        {"name": "last_updated", "is_pk": false}
+      ],
+      "functional_dependencies": [
+        {
+          "fd_label": "FD1",
+          "determinant": ["inventory_id"],
+          "dependents": ["location_id", "product_id", "quantity", "reserved_quantity", "last_updated"],
+          "type": "PRIMARY_KEY"
+        },
+        {
+          "fd_label": "FD2",
+          "determinant": ["location_id", "product_id"],
+          "dependents": ["inventory_id", "quantity", "reserved_quantity", "last_updated"],
+          "type": "COMPOSITE_CANDIDATE_KEY"
+        }
+      ]
+    },
+    {
+      "table_name": "shop_warehouse",
+      "normal_form": "BCNF",
+      "attributes": [
+        {"name": "relationship_id", "is_pk": true},
+        {"name": "shop_id", "is_pk": false, "is_fk": true},
+        {"name": "warehouse_id", "is_pk": false, "is_fk": true},
+        {"name": "is_preferred", "is_pk": false},
+        {"name": "priority", "is_pk": false}
+      ],
+      "functional_dependencies": [
+        {
+          "fd_label": "FD1",
+          "determinant": ["relationship_id"],
+          "dependents": ["shop_id", "warehouse_id", "is_preferred", "priority"],
+          "type": "PRIMARY_KEY"
+        },
+        {
+          "fd_label": "FD2",
+          "determinant": ["shop_id", "warehouse_id"],
+          "dependents": ["relationship_id", "is_preferred", "priority"],
+          "type": "COMPOSITE_CANDIDATE_KEY"
+        }
+      ]
+    },
+    {
+      "table_name": "orders",
+      "normal_form": "BCNF",
+      "attributes": [
+        {"name": "order_id", "is_pk": true},
+        {"name": "shop_id", "is_pk": false, "is_fk": true},
+        {"name": "order_date", "is_pk": false},
+        {"name": "status", "is_pk": false},
+        {"name": "total_amount", "is_pk": false},
+        {"name": "expected_delivery", "is_pk": false}
+      ],
+      "functional_dependencies": [
+        {
+          "fd_label": "FD1",
+          "determinant": ["order_id"],
+          "dependents": ["shop_id", "order_date", "status", "total_amount", "expected_delivery"],
+          "type": "PRIMARY_KEY"
+        }
+      ]
+    },
+    {
+      "table_name": "order_items",
+      "normal_form": "BCNF",
+      "attributes": [
+        {"name": "order_item_id", "is_pk": true},
+        {"name": "order_id", "is_pk": false, "is_fk": true},
+        {"name": "product_id", "is_pk": false, "is_fk": true},
+        {"name": "quantity_requested", "is_pk": false},
+        {"name": "quantity_allocated", "is_pk": false}
+      ],
+      "functional_dependencies": [
+        {
+          "fd_label": "FD1",
+          "determinant": ["order_item_id"],
+          "dependents": ["order_id", "product_id", "quantity_requested", "quantity_allocated"],
+          "type": "PRIMARY_KEY"
+        },
+        {
+          "fd_label": "FD2",
+          "determinant": ["order_id", "product_id"],
+          "dependents": ["order_item_id", "quantity_requested", "quantity_allocated"],
+          "type": "COMPOSITE_CANDIDATE_KEY"
+        }
+      ]
+    },
+    {
+      "table_name": "order_allocations",
+      "normal_form": "BCNF",
+      "attributes": [
+        {"name": "allocation_id", "is_pk": true},
+        {"name": "order_item_id", "is_pk": false, "is_fk": true},
+        {"name": "source_location_id", "is_pk": false, "is_fk": true},
+        {"name": "allocated_quantity", "is_pk": false},
+        {"name": "status", "is_pk": false}
+      ],
+      "functional_dependencies": [
+        {
+          "fd_label": "FD1",
+          "determinant": ["allocation_id"],
+          "dependents": ["order_item_id", "source_location_id", "allocated_quantity", "status"],
+          "type": "PRIMARY_KEY"
+        }
+      ]
+    },
+    {
+      "table_name": "stock_reservations",
+      "normal_form": "BCNF",
+      "attributes": [
+        {"name": "reservation_id", "is_pk": true},
+        {"name": "allocation_id", "is_pk": false, "is_fk": true},
+        {"name": "quantity_reserved", "is_pk": false},
+        {"name": "reserved_at", "is_pk": false},
+        {"name": "expires_at", "is_pk": false},
+        {"name": "status", "is_pk": false}
+      ],
+      "functional_dependencies": [
+        {
+          "fd_label": "FD1",
+          "determinant": ["reservation_id"],
+          "dependents": ["allocation_id", "quantity_reserved", "reserved_at", "expires_at", "status"],
+          "type": "PRIMARY_KEY"
+        },
+        {
+          "fd_label": "FD2",
+          "determinant": ["allocation_id"],
+          "dependents": ["reservation_id", "quantity_reserved", "reserved_at", "expires_at", "status"],
+          "type": "CANDIDATE_KEY"
+        }
+      ]
+    },
+    {
+      "table_name": "dispatches",
+      "normal_form": "BCNF",
+      "attributes": [
+        {"name": "dispatch_id", "is_pk": true},
+        {"name": "dispatch_code", "is_pk": false, "is_unique": true},
+        {"name": "order_id", "is_pk": false, "is_fk": true},
+        {"name": "source_location_id", "is_pk": false, "is_fk": true},
+        {"name": "created_by_user_id", "is_pk": false, "is_fk": true},
+        {"name": "status", "is_pk": false},
+        {"name": "dispatch_date", "is_pk": false},
+        {"name": "tracking_reference", "is_pk": false},
+        {"name": "notes", "is_pk": false},
+        {"name": "created_at", "is_pk": false}
+      ],
+      "functional_dependencies": [
+        {
+          "fd_label": "FD1",
+          "determinant": ["dispatch_id"],
+          "dependents": ["dispatch_code", "order_id", "source_location_id", "created_by_user_id", "status", "dispatch_date", "tracking_reference", "notes", "created_at"],
+          "type": "PRIMARY_KEY"
+        },
+        {
+          "fd_label": "FD2",
+          "determinant": ["dispatch_code"],
+          "dependents": ["dispatch_id", "order_id", "source_location_id", "created_by_user_id", "status", "dispatch_date", "tracking_reference", "notes", "created_at"],
+          "type": "CANDIDATE_KEY"
+        }
+      ]
+    },
+    {
+      "table_name": "dispatch_items",
+      "normal_form": "2NF",
+      "violation": "Violates 3NF and BCNF due to transitive dependency: allocation_id determines product_id",
+      "attributes": [
+        {"name": "dispatch_item_id", "is_pk": true},
+        {"name": "dispatch_id", "is_pk": false, "is_fk": true},
+        {"name": "allocation_id", "is_pk": false, "is_fk": true},
+        {"name": "product_id", "is_pk": false, "is_fk": true},
+        {"name": "quantity", "is_pk": false}
+      ],
+      "functional_dependencies": [
+        {
+          "fd_label": "FD1",
+          "determinant": ["dispatch_item_id"],
+          "dependents": ["dispatch_id", "allocation_id", "product_id", "quantity"],
+          "type": "PRIMARY_KEY"
+        },
+        {
+          "fd_label": "FD2",
+          "determinant": ["allocation_id"],
+          "dependents": ["product_id"],
+          "type": "TRANSITIVE_DEPENDENCY",
+          "causes_violation": true
+        }
+      ],
+      "decomposition": {
+        "target_nf": "BCNF",
+        "relations": [
+          {
+            "name": "dispatch_items_normalized",
+            "attributes": [
+              {"name": "dispatch_item_id", "is_pk": true},
+              {"name": "dispatch_id", "is_pk": false, "is_fk": true},
+              {"name": "allocation_id", "is_pk": false, "is_fk": true},
+              {"name": "quantity", "is_pk": false}
+            ],
+            "primary_key": ["dispatch_item_id"]
+          }
+        ],
+        "explanation": "product_id is removed from dispatch_items because it is transitively determined by allocation_id via order_allocations and order_items."
+      }
+    },
+    {
+      "table_name": "worker_tasks",
+      "normal_form": "BCNF",
+      "attributes": [
+        {"name": "task_id", "is_pk": true},
+        {"name": "task_code", "is_pk": false, "is_unique": true},
+        {"name": "assigned_worker_id", "is_pk": false, "is_fk": true},
+        {"name": "assigned_by_user_id", "is_pk": false, "is_fk": true},
+        {"name": "allocation_id", "is_pk": false, "is_fk": true},
+        {"name": "dispatch_id", "is_pk": false, "is_fk": true},
+        {"name": "task_type", "is_pk": false},
+        {"name": "priority", "is_pk": false},
+        {"name": "status", "is_pk": false},
+        {"name": "due_at", "is_pk": false},
+        {"name": "instructions", "is_pk": false},
+        {"name": "created_at", "is_pk": false},
+        {"name": "completed_at", "is_pk": false}
+      ],
+      "functional_dependencies": [
+        {
+          "fd_label": "FD1",
+          "determinant": ["task_id"],
+          "dependents": ["task_code", "assigned_worker_id", "assigned_by_user_id", "allocation_id", "dispatch_id", "task_type", "priority", "status", "due_at", "instructions", "created_at", "completed_at"],
+          "type": "PRIMARY_KEY"
+        },
+        {
+          "fd_label": "FD2",
+          "determinant": ["task_code"],
+          "dependents": ["task_id", "assigned_worker_id", "assigned_by_user_id", "allocation_id", "dispatch_id", "task_type", "priority", "status", "due_at", "instructions", "created_at", "completed_at"],
+          "type": "CANDIDATE_KEY"
+        }
+      ]
+    },
+    {
+      "table_name": "worker_task_items",
+      "normal_form": "BCNF",
+      "attributes": [
+        {"name": "task_item_id", "is_pk": true},
+        {"name": "task_id", "is_pk": false, "is_fk": true},
+        {"name": "product_id", "is_pk": false, "is_fk": true},
+        {"name": "quantity", "is_pk": false},
+        {"name": "completed_quantity", "is_pk": false}
+      ],
+      "functional_dependencies": [
+        {
+          "fd_label": "FD1",
+          "determinant": ["task_item_id"],
+          "dependents": ["task_id", "product_id", "quantity", "completed_quantity"],
+          "type": "PRIMARY_KEY"
+        },
+        {
+          "fd_label": "FD2",
+          "determinant": ["task_id", "product_id"],
+          "dependents": ["task_item_id", "quantity", "completed_quantity"],
+          "type": "COMPOSITE_CANDIDATE_KEY"
+        }
+      ]
+    },
+    {
+      "table_name": "stock_transfers",
+      "normal_form": "BCNF",
+      "attributes": [
+        {"name": "transfer_id", "is_pk": true},
+        {"name": "source_location_id", "is_pk": false, "is_fk": true},
+        {"name": "destination_location_id", "is_pk": false, "is_fk": true},
+        {"name": "product_id", "is_pk": false, "is_fk": true},
+        {"name": "quantity", "is_pk": false},
+        {"name": "transfer_date", "is_pk": false},
+        {"name": "status", "is_pk": false}
+      ],
+      "functional_dependencies": [
+        {
+          "fd_label": "FD1",
+          "determinant": ["transfer_id"],
+          "dependents": ["source_location_id", "destination_location_id", "product_id", "quantity", "transfer_date", "status"],
+          "type": "PRIMARY_KEY"
+        }
+      ]
+    },
+    {
+      "table_name": "sales",
+      "normal_form": "2NF",
+      "violation": "Violates 3NF and BCNF under customer entity semantics: customer_phone determines customer_name",
+      "attributes": [
+        {"name": "sale_id", "is_pk": true},
+        {"name": "shop_id", "is_pk": false, "is_fk": true},
+        {"name": "sale_date", "is_pk": false},
+        {"name": "total_amount", "is_pk": false},
+        {"name": "customer_name", "is_pk": false},
+        {"name": "customer_phone", "is_pk": false},
+        {"name": "payment_method", "is_pk": false},
+        {"name": "subtotal", "is_pk": false},
+        {"name": "tax_amount", "is_pk": false},
+        {"name": "discount_amount", "is_pk": false},
+        {"name": "status", "is_pk": false}
+      ],
+      "functional_dependencies": [
+        {
+          "fd_label": "FD1",
+          "determinant": ["sale_id"],
+          "dependents": ["shop_id", "sale_date", "total_amount", "customer_name", "customer_phone", "payment_method", "subtotal", "tax_amount", "discount_amount", "status"],
+          "type": "PRIMARY_KEY"
+        },
+        {
+          "fd_label": "FD2",
+          "determinant": ["customer_phone"],
+          "dependents": ["customer_name"],
+          "type": "TRANSITIVE_DEPENDENCY",
+          "causes_violation": true
+        }
+      ],
+      "decomposition": {
+        "target_nf": "BCNF",
+        "relations": [
+          {
+            "name": "sales_normalized",
+            "attributes": [
+              {"name": "sale_id", "is_pk": true},
+              {"name": "shop_id", "is_pk": false, "is_fk": true},
+              {"name": "sale_date", "is_pk": false},
+              {"name": "total_amount", "is_pk": false},
+              {"name": "customer_phone", "is_pk": false, "is_fk": true},
+              {"name": "payment_method", "is_pk": false},
+              {"name": "subtotal", "is_pk": false},
+              {"name": "tax_amount", "is_pk": false},
+              {"name": "discount_amount", "is_pk": false},
+              {"name": "status", "is_pk": false}
+            ],
+            "primary_key": ["sale_id"]
+          },
+          {
+            "name": "customers",
+            "attributes": [
+              {"name": "customer_phone", "is_pk": true},
+              {"name": "customer_name", "is_pk": false}
+            ],
+            "primary_key": ["customer_phone"]
+          }
+        ]
+      }
+    },
+    {
+      "table_name": "sale_items",
+      "normal_form": "BCNF",
+      "attributes": [
+        {"name": "sale_item_id", "is_pk": true},
+        {"name": "sale_id", "is_pk": false, "is_fk": true},
+        {"name": "product_id", "is_pk": false, "is_fk": true},
+        {"name": "quantity", "is_pk": false},
+        {"name": "unit_price", "is_pk": false}
+      ],
+      "functional_dependencies": [
+        {
+          "fd_label": "FD1",
+          "determinant": ["sale_item_id"],
+          "dependents": ["sale_id", "product_id", "quantity", "unit_price"],
+          "type": "PRIMARY_KEY"
+        },
+        {
+          "fd_label": "FD2",
+          "determinant": ["sale_id", "product_id"],
+          "dependents": ["sale_item_id", "quantity", "unit_price"],
+          "type": "COMPOSITE_CANDIDATE_KEY"
+        }
+      ]
+    },
+    {
+      "table_name": "forecasts",
+      "normal_form": "BCNF",
+      "attributes": [
+        {"name": "forecast_id", "is_pk": true},
+        {"name": "shop_id", "is_pk": false, "is_fk": true},
+        {"name": "product_id", "is_pk": false, "is_fk": true},
+        {"name": "forecasted_demand", "is_pk": false},
+        {"name": "forecast_period", "is_pk": false},
+        {"name": "model_used", "is_pk": false},
+        {"name": "generated_at", "is_pk": false}
+      ],
+      "functional_dependencies": [
+        {
+          "fd_label": "FD1",
+          "determinant": ["forecast_id"],
+          "dependents": ["shop_id", "product_id", "forecasted_demand", "forecast_period", "model_used", "generated_at"],
+          "type": "PRIMARY_KEY"
+        },
+        {
+          "fd_label": "FD2",
+          "determinant": ["shop_id", "product_id", "forecast_period"],
+          "dependents": ["forecast_id", "forecasted_demand", "model_used", "generated_at"],
+          "type": "COMPOSITE_CANDIDATE_KEY"
+        }
+      ]
+    },
+    {
+      "table_name": "alerts",
+      "normal_form": "BCNF",
+      "attributes": [
+        {"name": "alert_id", "is_pk": true},
+        {"name": "location_id", "is_pk": false, "is_fk": true},
+        {"name": "product_id", "is_pk": false, "is_fk": true},
+        {"name": "alert_type", "is_pk": false},
+        {"name": "message", "is_pk": false},
+        {"name": "created_at", "is_pk": false},
+        {"name": "status", "is_pk": false},
+        {"name": "user_id", "is_pk": false, "is_fk": true}
+      ],
+      "functional_dependencies": [
+        {
+          "fd_label": "FD1",
+          "determinant": ["alert_id"],
+          "dependents": ["location_id", "product_id", "alert_type", "message", "created_at", "status", "user_id"],
+          "type": "PRIMARY_KEY"
+        }
+      ]
+    }
+  ]
+}
