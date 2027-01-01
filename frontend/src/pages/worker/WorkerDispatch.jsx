@@ -32,13 +32,33 @@ export default function WorkerDispatch() {
     e.preventDefault();
     setMarking(true);
     try {
-      const updated = await workerService.markReadyForDispatch(selectedDispatch.id, stageNotes);
+      const updated = await workerService.markReadyForDispatch(
+        selectedDispatch.id,
+        stageNotes,
+        selectedDispatch.rawStatus
+      );
       setDispatches((p) => p.map((d) => d.id === updated.id ? updated : d));
       setSelectedDispatch(null);
       setStageNotes("");
       toast.success(`Dispatch ${updated.id} marked as Ready for Dispatch.`);
-    } catch { toast.error("Failed to update dispatch status."); }
-    finally { setMarking(false); }
+    } catch (err) {
+      toast.error(err?.detail || err?.message || "Failed to update dispatch status.");
+    } finally {
+      setMarking(false);
+    }
+  };
+
+  const handleMarkInTransit = async (d) => {
+    setMarking(true);
+    try {
+      const updated = await workerService.markInTransit(d.id);
+      setDispatches((p) => p.map((item) => item.id === updated.id ? updated : item));
+      toast.success(`Dispatch ${updated.id} marked as In Transit.`);
+    } catch (err) {
+      toast.error(err?.detail || err?.message || "Failed to update dispatch status.");
+    } finally {
+      setMarking(false);
+    }
   };
 
   if (loading) return <div className="flex justify-center py-16"><LoadingSpinner size="lg" /></div>;
@@ -63,8 +83,22 @@ export default function WorkerDispatch() {
             {d.estimatedArrival && <p className="text-xs text-gray-400">ETA: {d.estimatedArrival}</p>}
           </div>
           {d.status === "Staged" && (
-            <Button size="sm" variant="warning" icon={CheckCircle} onClick={() => { setSelectedDispatch(d); setStageNotes(""); }}>
-              Mark Ready
+            d.canUpdateStatus ? (
+              <Button size="sm" variant="warning" icon={CheckCircle} onClick={() => { setSelectedDispatch(d); setStageNotes(""); }}>
+                Mark Ready
+              </Button>
+            ) : (
+              <span
+                className="text-xs text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1.5 rounded-lg"
+                title="Only a worker assigned a Dispatch task for this shipment (or the Warehouse Manager) can advance dispatch status."
+              >
+                Awaiting Dispatch Task
+              </span>
+            )
+          )}
+          {d.status === "Ready for Dispatch" && d.canUpdateStatus && (
+            <Button size="sm" variant="primary" icon={Truck} disabled={marking} onClick={() => handleMarkInTransit(d)}>
+              Mark In Transit
             </Button>
           )}
         </div>

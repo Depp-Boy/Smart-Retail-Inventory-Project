@@ -17,7 +17,7 @@ def list_all_inventory(
     out_of_stock: bool = Query(False, description="Filter items with zero or negative available stock"),
     search: Optional[str] = Query(None, description="Search by product name, SKU, or category"),
     skip: int = Query(0, ge=0),
-    limit: int = Query(50, ge=1, le=100),
+    limit: int = Query(50, ge=1, le=500),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -41,7 +41,7 @@ def view_location_inventory(
     out_of_stock: bool = Query(False, description="Filter items with zero or negative available stock"),
     search: Optional[str] = Query(None, description="Search by product name, SKU, or category"),
     skip: int = Query(0, ge=0),
-    limit: int = Query(50, ge=1, le=100),
+    limit: int = Query(50, ge=1, le=500),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):

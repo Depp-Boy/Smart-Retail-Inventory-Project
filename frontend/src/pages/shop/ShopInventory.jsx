@@ -1,7 +1,6 @@
 import { useState, useEffect } from 'react';
-import { Plus, Edit2, AlertTriangle, Eye, Package, ArrowRight } from 'lucide-react';
+import { Plus, Edit2, Eye, Info } from 'lucide-react';
 import { shopService } from '../../services/shopService';
-import { productCategories } from '../../data/mockProducts';
 import PageHeader from '../../components/ui/PageHeader';
 import DataTable from '../../components/common/DataTable';
 import Badge from '../../components/ui/Badge';
@@ -14,7 +13,9 @@ import { useToast } from '../../context/ToastContext';
 export default function ShopInventory() {
   const { toast } = useToast();
   const [inventory, setInventory] = useState([]);
+  const [catalogProducts, setCatalogProducts] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState('All Categories');
   const [selectedStatus, setSelectedStatus] = useState('All Statuses');
 
@@ -27,24 +28,21 @@ export default function ShopInventory() {
   // Form states
   const [editQuantity, setEditQuantity] = useState('');
   const [editThreshold, setEditThreshold] = useState('');
-  const [newItem, setNewItem] = useState({
-    productName: '',
-    sku: '',
-    category: 'Grains & Cereals',
-    quantity: '',
-    reorderThreshold: '50',
-    unit: 'kg',
-    unitPrice: '',
-  });
+  const [selectedProductId, setSelectedProductId] = useState('');
+  const [addQuantity, setAddQuantity] = useState('10');
 
   const loadInventory = async () => {
     try {
       setLoading(true);
-      const data = await shopService.getInventory();
-      setInventory(data);
+      const [invData, prodData] = await Promise.all([
+        shopService.getInventory(),
+        shopService.getProducts().catch(() => []),
+      ]);
+      setInventory(invData || []);
+      setCatalogProducts(prodData || []);
     } catch (err) {
       console.error(err);
-      toast.error('Failed to load inventory.');
+      toast.error(err?.detail || err?.message || 'Failed to load inventory.');
     } finally {
       setLoading(false);
     }
@@ -54,12 +52,39 @@ export default function ShopInventory() {
     loadInventory();
   }, []);
 
-  // Filter by category and stock status
+  // Build map of currently stocked product quantities
+  const stockedQtyByProductId = new Map(
+    inventory.map((it) => [Number(it.productId), Number(it.quantity || 0)])
+  );
+
+  // Sort catalog products: unstocked products first, then stocked products
+  const sortedCatalog = [...catalogProducts].sort((a, b) => {
+    const aStocked = stockedQtyByProductId.has(Number(a.id)) ? 1 : 0;
+    const bStocked = stockedQtyByProductId.has(Number(b.id)) ? 1 : 0;
+    if (aStocked !== bStocked) return aStocked - bStocked;
+    return (a.name || '').localeCompare(b.name || '');
+  });
+
+  const selectedProduct = sortedCatalog.find((p) => Number(p.id) === Number(selectedProductId)) || null;
+
+  // Dynamic category filter options from actual inventory
+  const categories = [
+    'All Categories',
+    ...Array.from(new Set(inventory.map((i) => i.category).filter(Boolean))).sort(),
+  ];
+
   const filteredData = inventory.filter((item) => {
     const matchCategory = selectedCategory === 'All Categories' || item.category === selectedCategory;
     const matchStatus = selectedStatus === 'All Statuses' || item.status === selectedStatus;
     return matchCategory && matchStatus;
   });
+
+  const handleOpenAddModal = () => {
+    const firstUnstocked = sortedCatalog.find((p) => !stockedQtyByProductId.has(Number(p.id))) || sortedCatalog[0];
+    setSelectedProductId(firstUnstocked ? String(firstUnstocked.id) : '');
+    setAddQuantity('10');
+    setAddModalOpen(true);
+  };
 
   const handleEditClick = (item) => {
     setActiveItem(item);
@@ -77,42 +102,48 @@ export default function ShopInventory() {
     e.preventDefault();
     if (!activeItem) return;
     try {
+      setSaving(true);
       await shopService.updateInventoryItem(activeItem.id, {
         productId: activeItem.productId,
         quantity: Number(editQuantity),
         previousQuantity: Number(activeItem.quantity),
         reorderThreshold: Number(editThreshold),
       });
-      toast.success(`Inventory for ${activeItem.productName} updated.`);
+      toast.success(`Inventory for ${activeItem.productName} updated in database.`);
       setEditModalOpen(false);
-      loadInventory();
+      await loadInventory();
     } catch (err) {
       toast.error(err?.detail || err?.message || 'Failed to update inventory.');
+    } finally {
+      setSaving(false);
     }
   };
 
   const handleAddItem = async (e) => {
     e.preventDefault();
-    if (!newItem.productName || !newItem.sku) {
-      toast.error('Please enter product name and SKU.');
+    const pid = Number(selectedProductId);
+    const qty = Number(addQuantity);
+    if (!pid) {
+      toast.error('Please select a product from the catalog.');
+      return;
+    }
+    if (!Number.isFinite(qty) || qty <= 0) {
+      toast.error('Please enter a quantity greater than 0.');
       return;
     }
     try {
-      await shopService.addInventoryItem(newItem);
-      toast.success(`Added ${newItem.productName} to inventory.`);
-      setAddModalOpen(false);
-      setNewItem({
-        productName: '',
-        sku: '',
-        category: 'Grains & Cereals',
-        quantity: '',
-        reorderThreshold: '50',
-        unit: 'kg',
-        unitPrice: '',
+      setSaving(true);
+      await shopService.addInventoryItem({
+        productId: pid,
+        quantity: qty,
       });
-      loadInventory();
+      toast.success(`Added ${qty} ${selectedProduct?.unit || 'units'} of "${selectedProduct?.name || `Product #${pid}`}" to shop inventory.`);
+      setAddModalOpen(false);
+      await loadInventory();
     } catch (err) {
-      toast.error('Failed to add inventory item.');
+      toast.error(err?.detail || err?.message || 'Failed to add inventory item.');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -193,7 +224,7 @@ export default function ShopInventory() {
             size="sm"
             variant="primary"
             icon={Plus}
-            onClick={() => setAddModalOpen(true)}
+            onClick={handleOpenAddModal}
           >
             Add Inventory Entry
           </Button>
@@ -218,7 +249,7 @@ export default function ShopInventory() {
                 onChange={(e) => setSelectedCategory(e.target.value)}
                 className="text-xs px-2.5 py-2 rounded-lg border border-gray-300 bg-white text-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
               >
-                {productCategories.map((c) => (
+                {categories.map((c) => (
                   <option key={c} value={c}>{c}</option>
                 ))}
               </select>
@@ -294,8 +325,8 @@ export default function ShopInventory() {
                 <span className="text-sm font-semibold text-gray-900">₹{activeItem.unitPrice?.toFixed(2) || '—'} / {activeItem.unit}</span>
               </div>
               <div className="p-2.5 border border-gray-100 rounded-lg">
-                <span className="text-gray-400 block text-[11px]">Wholesale Cost Price</span>
-                <span className="text-sm font-semibold text-gray-900">₹{activeItem.costPrice?.toFixed(2) || '—'} / {activeItem.unit}</span>
+                <span className="text-gray-400 block text-[11px]">Category</span>
+                <span className="text-sm font-semibold text-gray-900">{activeItem.category}</span>
               </div>
             </div>
 
@@ -342,83 +373,97 @@ export default function ShopInventory() {
               required
               value={editThreshold}
               onChange={(e) => setEditThreshold(e.target.value)}
-              hint="When available stock falls below this number, a replenishment alert is triggered."
+              hint="Reference reorder level from the product catalog."
             />
             <div className="pt-3 border-t border-gray-100 flex justify-end gap-2">
               <Button type="button" size="sm" variant="secondary" onClick={() => setEditModalOpen(false)}>
                 Cancel
               </Button>
-              <Button type="submit" size="sm" variant="primary">
-                Save Adjustments
+              <Button type="submit" size="sm" variant="primary" disabled={saving}>
+                {saving ? 'Saving…' : 'Save Adjustments'}
               </Button>
             </div>
           </form>
         </Modal>
       )}
 
-      {/* Add New Inventory Entry Modal */}
+      {/* Add New Inventory Entry Modal (Catalog-backed PostgreSQL persistence) */}
       <Modal
         isOpen={addModalOpen}
         onClose={() => setAddModalOpen(false)}
-        title="Add New Inventory Stock Entry"
+        title="Add Inventory Stock Entry"
       >
         <form onSubmit={handleAddItem} className="space-y-4">
-          <Input
-            label="Product Name"
-            placeholder="e.g. Sona Masoori Raw Rice"
+          <Select
+            label="Select Product from Catalog"
             required
-            value={newItem.productName}
-            onChange={(e) => setNewItem({ ...newItem, productName: e.target.value })}
+            value={selectedProductId}
+            onChange={(e) => setSelectedProductId(e.target.value)}
+          >
+            <option value="">— Select a catalog product —</option>
+            {sortedCatalog.map((prod) => {
+              const existingQty = stockedQtyByProductId.get(Number(prod.id));
+              const stockNote = existingQty !== undefined
+                ? `In shop: ${existingQty} ${prod.unit}`
+                : 'Not yet stocked in shop';
+              return (
+                <option key={prod.id} value={prod.id}>
+                  #{prod.id} — {prod.name} ({prod.sku}) · {stockNote}
+                </option>
+              );
+            })}
+          </Select>
+
+          {selectedProduct && (
+            <div className="p-3 bg-gray-50 rounded-lg border border-gray-200 grid grid-cols-2 gap-2 text-xs">
+              <div>
+                <span className="text-gray-400 block">SKU Code</span>
+                <span className="font-mono font-semibold text-gray-800">{selectedProduct.sku}</span>
+              </div>
+              <div>
+                <span className="text-gray-400 block">Category</span>
+                <span className="font-medium text-gray-800">{selectedProduct.category}</span>
+              </div>
+              <div>
+                <span className="text-gray-400 block">Unit / Price</span>
+                <span className="font-medium text-gray-800">
+                  ₹{Number(selectedProduct.price || 0).toFixed(2)} / {selectedProduct.unit}
+                </span>
+              </div>
+              <div>
+                <span className="text-gray-400 block">Current Shop Stock</span>
+                <span className="font-semibold text-blue-700">
+                  {stockedQtyByProductId.has(Number(selectedProduct.id))
+                    ? `${stockedQtyByProductId.get(Number(selectedProduct.id))} ${selectedProduct.unit}`
+                    : `0 ${selectedProduct.unit} (New entry)`}
+                </span>
+              </div>
+            </div>
+          )}
+
+          <Input
+            label={`Quantity to Add (${selectedProduct?.unit || 'Units'})`}
+            type="number"
+            min="1"
+            required
+            value={addQuantity}
+            onChange={(e) => setAddQuantity(e.target.value)}
+            hint="Adds this quantity to your shop's inventory in PostgreSQL (inserts a new row if not yet stocked)."
           />
-          <div className="grid grid-cols-2 gap-3">
-            <Input
-              label="SKU Code"
-              placeholder="e.g. RICE-SM-025"
-              required
-              value={newItem.sku}
-              onChange={(e) => setNewItem({ ...newItem, sku: e.target.value })}
-            />
-            <Select
-              label="Category"
-              value={newItem.category}
-              onChange={(e) => setNewItem({ ...newItem, category: e.target.value })}
-            >
-              {productCategories.filter((c) => c !== 'All Categories').map((cat) => (
-                <option key={cat} value={cat}>{cat}</option>
-              ))}
-            </Select>
+
+          <div className="flex items-start gap-2 p-2.5 bg-blue-50 border border-blue-100 rounded-lg text-[11px] text-blue-800">
+            <Info size={14} className="shrink-0 mt-0.5 text-blue-600" />
+            <span>
+              Global products in the master catalog are created by Warehouse Managers or System Admins. Selecting a catalog product here immediately adds it to your shop inventory.
+            </span>
           </div>
-          <div className="grid grid-cols-3 gap-3">
-            <Input
-              label="Initial Quantity"
-              type="number"
-              min="0"
-              required
-              value={newItem.quantity}
-              onChange={(e) => setNewItem({ ...newItem, quantity: e.target.value })}
-            />
-            <Input
-              label="Unit of Measure"
-              placeholder="kg, pack, litre"
-              required
-              value={newItem.unit}
-              onChange={(e) => setNewItem({ ...newItem, unit: e.target.value })}
-            />
-            <Input
-              label="Reorder Level"
-              type="number"
-              min="1"
-              required
-              value={newItem.reorderThreshold}
-              onChange={(e) => setNewItem({ ...newItem, reorderThreshold: e.target.value })}
-            />
-          </div>
+
           <div className="pt-3 border-t border-gray-100 flex justify-end gap-2">
             <Button type="button" size="sm" variant="secondary" onClick={() => setAddModalOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit" size="sm" variant="primary">
-              Add to Stock
+            <Button type="submit" size="sm" variant="primary" disabled={saving || !selectedProductId}>
+              {saving ? 'Adding…' : 'Add to Stock'}
             </Button>
           </div>
         </form>

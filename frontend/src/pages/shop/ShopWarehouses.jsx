@@ -41,10 +41,10 @@ export default function ShopWarehouses() {
     try {
       const updated = await shopService.setPreferredWarehouse(warehouseId);
       setWarehouses(updated);
-      const wh = updated.find((w) => w.id === warehouseId);
-      toast.success(`"${wh?.name}" is now designated as your preferred fulfillment warehouse.`);
+      const wh = updated.find((w) => Number(w.id) === Number(warehouseId));
+      toast.success(`"${wh?.name || `Warehouse #${warehouseId}`}" is now designated as your preferred fulfillment warehouse.`);
     } catch (err) {
-      toast.error('Failed to update preferred warehouse.');
+      toast.error(err?.detail || err?.message || 'Failed to update preferred warehouse.');
     }
   };
 

@@ -120,7 +120,7 @@ export const workerService = {
   async getTasks() {
     const [list, products] = await Promise.all([
       api.workers.listMyTasks().catch(() => []),
-      api.products.list({ limit: 200 }).catch(() => []),
+      api.products.list({ limit: 100 }).catch(() => []),
     ]);
 
     if (!list || list.length === 0) {
@@ -249,7 +249,7 @@ export const workerService = {
   // --- Worker Authorized Inventory View ---
   async getAuthorizedInventory() {
     const whId = getCurrentWarehouseId();
-    const list = await api.inventory.listByLocation(whId, { limit: 200 });
+    const list = await api.inventory.listByLocation(whId, { limit: 100 });
     return (list || []).map((i) => ({
       id: i.inventory_id,
       productId: i.product_id,
@@ -268,17 +268,30 @@ export const workerService = {
   // --- Dispatch Updates ---
   async getDispatchQueue() {
     const whId = getCurrentWarehouseId();
-    const [list, products] = await Promise.all([
+    const [list, products, myTasks] = await Promise.all([
       api.dispatches.list({ warehouse_id: whId, limit: 100 }),
-      api.products.list({ limit: 200 }).catch(() => []),
+      api.products.list({ limit: 100 }).catch(() => []),
+      api.workers.listMyTasks().catch(() => []),
     ]);
     const prodMap = new Map((products || []).map((p) => [Number(p.product_id), p]));
+
+    // Determine which dispatches this worker has an active/non-cancelled DISPATCH task for
+    const dispatchTasks = (myTasks || []).filter(
+      (t) => String(t.task_type || '').toUpperCase() === 'DISPATCH' && String(t.status || '').toUpperCase() !== 'CANCELLED'
+    );
+    const authorizedDispatchIds = new Set(
+      dispatchTasks.filter((t) => t.dispatch_id != null).map((t) => Number(t.dispatch_id))
+    );
+    const authorizedAllocIds = new Set(
+      dispatchTasks.filter((t) => t.dispatch_id == null && t.allocation_id != null).map((t) => Number(t.allocation_id))
+    );
 
     return (list || []).map((d) => {
       const items = (d.items || []).map((it) => {
         const p = prodMap.get(Number(it.product_id));
         const rawName = it.product_name || p?.product_name || null;
         return {
+          allocationId: it.allocation_id,
           productId: it.product_id,
           productName: formatProductLabel(it.product_id, rawName),
           quantity: Number(it.quantity || 0),
@@ -292,6 +305,10 @@ export const workerService = {
       else if (d.status === 'IN_TRANSIT') uiStatus = 'In Transit';
       else if (d.status === 'DELIVERED') uiStatus = 'Delivered';
 
+      const canUpdateStatus =
+        authorizedDispatchIds.has(Number(d.dispatch_id)) ||
+        items.some((it) => it.allocationId != null && authorizedAllocIds.has(Number(it.allocationId)));
+
       return {
         id: `DSP-${String(d.dispatch_id).padStart(4, '0')}`,
         dispatchId: d.dispatch_id,
@@ -300,6 +317,7 @@ export const workerService = {
         shopName: d.shop_name || `Order ${formatOrderNumber(d.order_id)}`,
         status: uiStatus,
         rawStatus: d.status,
+        canUpdateStatus,
         carrierName: d.tracking_reference ? 'Tracked Carrier' : 'Warehouse Fleet',
         vehicleNumber: d.tracking_reference || '—',
         trackingNumber: d.tracking_reference || '—',
@@ -313,12 +331,36 @@ export const workerService = {
     });
   },
 
-  async markReadyForDispatch(dispatchId, stageNotes) {
+  async markInTransit(dispatchId) {
     const rawId = parseTaskId(dispatchId);
+    await api.dispatches.updateStatus(rawId, { status: 'IN_TRANSIT' });
+    const dispatches = await this.getDispatchQueue();
+    return dispatches.find((d) => Number(d.dispatchId) === rawId || d.id === dispatchId)
+      || { id: dispatchId, status: 'In Transit' };
+  },
+
+  async markReadyForDispatch(dispatchId, stageNotes, currentRawStatus = null) {
+    const rawId = parseTaskId(dispatchId);
+    let rawStatus = currentRawStatus ? String(currentRawStatus).toUpperCase() : null;
+    if (!rawStatus) {
+      const currentList = await this.getDispatchQueue().catch(() => []);
+      const match = currentList.find((d) => Number(d.dispatchId) === rawId || d.id === dispatchId);
+      rawStatus = match?.rawStatus ? String(match.rawStatus).toUpperCase() : null;
+    }
+
+    // Backend dispatch state machine requires PENDING -> PACKING -> READY
+    if (rawStatus === 'PENDING') {
+      await api.dispatches.updateStatus(rawId, {
+        status: 'PACKING',
+        notes: stageNotes || 'Packing completed and moving to outbound staging.',
+      });
+    }
+
     await api.dispatches.updateStatus(rawId, {
       status: 'READY',
       notes: stageNotes || undefined,
     });
+
     const dispatches = await this.getDispatchQueue();
     return dispatches.find((d) => Number(d.dispatchId) === rawId || d.id === dispatchId)
       || { id: dispatchId, status: 'Ready for Dispatch' };

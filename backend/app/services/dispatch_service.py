@@ -151,13 +151,30 @@ class DispatchService:
                     detail="Workers cannot update dispatches belonging to another warehouse.",
                 )
 
+            if target_status in ("CANCELLED", "DELIVERED"):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=f"Workers are not authorized to set dispatch status to {target_status}.",
+                )
+
+            # A worker is authorized ONLY when assigned a valid non-cancelled DISPATCH task
+            # linked either directly via dispatch_id or via this dispatch's allocation_id.
+            link_conditions = [WorkerTask.dispatch_id == dispatch.dispatch_id]
+            if allocation_ids:
+                link_conditions.append(
+                    and_(
+                        WorkerTask.dispatch_id.is_(None),
+                        WorkerTask.allocation_id.in_(allocation_ids),
+                    )
+                )
+
             valid_dispatch_task = (
                 self.db.query(WorkerTask)
                 .filter(
                     WorkerTask.assigned_worker_id == actor.user_id,
-                    WorkerTask.dispatch_id == dispatch.dispatch_id,
                     WorkerTask.task_type == "DISPATCH",
                     WorkerTask.status != "CANCELLED",
+                    or_(*link_conditions),
                 )
                 .first()
             )
@@ -165,12 +182,6 @@ class DispatchService:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="Workers can only update dispatch progress when assigned a valid, non-cancelled DISPATCH task linked to that dispatch.",
-                )
-
-            if target_status in ("CANCELLED", "DELIVERED"):
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail=f"Workers are not authorized to set dispatch status to {target_status}.",
                 )
             return
 

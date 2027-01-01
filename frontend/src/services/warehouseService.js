@@ -73,11 +73,11 @@ export const warehouseService = {
 
     const [summaryRes, inventoryRes, ordersRes, dispatchesRes, locRes, productsRes] = await Promise.allSettled([
       api.inventory.getSummary(whId),
-      api.inventory.listByLocation(whId, { limit: 200 }),
+      api.inventory.listByLocation(whId, { limit: 100 }),
       api.orders.list({ limit: 100 }),
       api.dispatches.list({ warehouse_id: whId, limit: 100 }),
       api.locations.getById(whId),
-      api.products.list({ limit: 200 }),
+      api.products.list({ limit: 100 }),
     ]);
 
     const summary = summaryRes.status === 'fulfilled' ? summaryRes.value : null;
@@ -244,7 +244,7 @@ export const warehouseService = {
   // --- Warehouse Inventory ---
   async getInventory() {
     const whId = getCurrentWarehouseId();
-    const list = await api.inventory.listByLocation(whId, { limit: 200 });
+    const list = await api.inventory.listByLocation(whId, { limit: 100 });
     return (list || []).map((item) => {
       const total = Number(item.quantity || 0);
       const reserved = Number(item.reserved_quantity || 0);
@@ -316,7 +316,7 @@ export const warehouseService = {
 
   // --- Products ---
   async getProducts() {
-    const list = await api.products.list({ limit: 200 });
+    const list = await api.products.list({ limit: 100 });
     return (list || []).map((p) => ({
       id: p.product_id,
       productId: p.product_id,
@@ -390,7 +390,7 @@ export const warehouseService = {
   async getIncomingRequests() {
     const [orders, products] = await Promise.all([
       api.orders.list({ limit: 100 }),
-      api.products.list({ limit: 200 }).catch(() => []),
+      api.products.list({ limit: 100 }).catch(() => []),
     ]);
     const prodMap = new Map((products || []).map((p) => [Number(p.product_id), p]));
 
@@ -526,7 +526,7 @@ export const warehouseService = {
     const [allocList, ordersList, productsList, inventory] = await Promise.all([
       api.allocations.listByWarehouse(whId).catch(() => []),
       api.orders.list({ limit: 100 }).catch(() => []),
-      api.products.list({ limit: 200 }).catch(() => []),
+      api.products.list({ limit: 100 }).catch(() => []),
       this.getInventory().catch(() => []),
     ]);
 
@@ -721,7 +721,7 @@ export const warehouseService = {
     const whId = getCurrentWarehouseId();
     const [list, products] = await Promise.all([
       api.dispatches.list({ warehouse_id: whId, limit: 100 }),
-      api.products.list({ limit: 200 }).catch(() => []),
+      api.products.list({ limit: 100 }).catch(() => []),
     ]);
     const prodMap = new Map((products || []).map((p) => [Number(p.product_id), p]));
 
@@ -810,6 +810,15 @@ export const warehouseService = {
       'Delivered': 'DELIVERED',
     };
     const bStatus = backendStatusMap[nextStatus] || nextStatus.toUpperCase();
+
+    // Respect backend state machine: PENDING -> PACKING -> READY
+    if (bStatus === 'READY') {
+      const currentDispatches = await this.getDispatches().catch(() => []);
+      const curr = currentDispatches.find((d) => Number(d.dispatchId) === rawId || d.id === dispatchId);
+      if (curr?.rawStatus === 'PENDING') {
+        await api.dispatches.updateStatus(rawId, { status: 'PACKING' });
+      }
+    }
 
     await api.dispatches.updateStatus(rawId, { status: bStatus });
     const dispatches = await this.getDispatches();
@@ -1140,7 +1149,7 @@ export const warehouseService = {
     const [transfers, locations, products] = await Promise.all([
       api.stockTransfers.list(params).catch(() => []),
       api.locations.list({ limit: 100 }).catch(() => []),
-      api.products.list({ limit: 200 }).catch(() => []),
+      api.products.list({ limit: 100 }).catch(() => []),
     ]);
 
     const locMap = new Map();

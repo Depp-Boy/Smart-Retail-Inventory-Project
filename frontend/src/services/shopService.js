@@ -192,12 +192,15 @@ export const shopService = {
 
   async addInventoryItem(newItem) {
     const shopId = getCurrentUserLocationId();
-    if (newItem.productId && newItem.quantity) {
-      await api.inventory.adjustStock(shopId, {
-        product_id: Number(newItem.productId),
-        delta: Number(newItem.quantity),
-      });
+    const productId = Number(newItem?.productId);
+    const quantity = Number(newItem?.quantity);
+    if (!productId || !Number.isFinite(quantity) || quantity <= 0) {
+      throw new Error('Please select a product from the catalog and enter a valid positive quantity.');
     }
+    await api.inventory.adjustStock(shopId, {
+      product_id: productId,
+      delta: quantity,
+    });
     return this.getInventory();
   },
 

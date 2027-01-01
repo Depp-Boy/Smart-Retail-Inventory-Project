@@ -28,10 +28,17 @@ class WarehouseService:
 
         # Handle preferred warehouse exclusivity per shop
         if req.is_preferred:
-            existing_preferred = self.sw_repo.get_preferred_warehouse(shop_id)
-            if existing_preferred and existing_preferred.warehouse_id != req.warehouse_id:
-                existing_preferred.is_preferred = False
-                self.db.add(existing_preferred)
+            current_links = self.sw_repo.get_links_for_shop(shop_id)
+            cleared = False
+            for link in current_links:
+                if link.warehouse_id != req.warehouse_id and link.is_preferred:
+                    link.is_preferred = False
+                    if link.priority <= 1:
+                        link.priority = 2
+                    self.db.add(link)
+                    cleared = True
+            if cleared:
+                self.db.flush()
 
         rel = self.sw_repo.get_relationship(shop_id, req.warehouse_id)
         if rel:
@@ -49,14 +56,20 @@ class WarehouseService:
     def set_preferred_warehouse(self, shop_id: int, warehouse_id: int) -> ShopWarehouse:
         self._validate_shop_and_warehouse(shop_id, warehouse_id)
 
-        # Clear existing preferred across all rows for this shop (enforce strict exclusivity)
+        # Clear existing preferred across all rows for this shop and FLUSH first
+        # so PostgreSQL's partial unique index (uq_one_preferred_warehouse_per_shop)
+        # is never transiently violated during multi-row updates.
         current_links = self.sw_repo.get_links_for_shop(shop_id)
+        cleared = False
         for link in current_links:
             if link.warehouse_id != warehouse_id and link.is_preferred:
                 link.is_preferred = False
                 if link.priority <= 1:
                     link.priority = 2
                 self.db.add(link)
+                cleared = True
+        if cleared:
+            self.db.flush()
 
         target = self.sw_repo.get_relationship(shop_id, warehouse_id)
         if not target:
