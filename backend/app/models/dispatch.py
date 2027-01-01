@@ -24,6 +24,22 @@ class Dispatch(Base):
     items = relationship("DispatchItem", back_populates="dispatch", cascade="all, delete-orphan")
     tasks = relationship("WorkerTask", back_populates="dispatch")
 
+    @property
+    def source_location_name(self):
+        return self.source_location.location_name if self.source_location else None
+
+    @property
+    def shop_name(self):
+        if self.order and self.order.shop:
+            return self.order.shop.location_name
+        return None
+
+    @property
+    def shop_address(self):
+        if self.order and self.order.shop:
+            return self.order.shop.address
+        return None
+
 
 class DispatchItem(Base):
     __tablename__ = "dispatch_items"
@@ -37,3 +53,15 @@ class DispatchItem(Base):
     dispatch = relationship("Dispatch", back_populates="items")
     allocation = relationship("OrderAllocation", back_populates="dispatch_items")
     product = relationship("Product")
+
+    @property
+    def product_name(self):
+        return self.product.product_name if self.product else None
+
+    @property
+    def sku(self):
+        return self.product.sku if self.product else None
+
+    @property
+    def unit(self):
+        return self.product.unit if self.product else None

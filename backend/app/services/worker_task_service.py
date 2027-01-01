@@ -4,8 +4,11 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Dict, List, Optional, Set
 from fastapi import HTTPException, status
+from sqlalchemy import or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.core.security import hash_password
+from app.models.alert import Alert
 from app.models.allocation import OrderAllocation
 from app.models.dispatch import Dispatch, DispatchItem
 from app.models.location import Location
@@ -14,7 +17,7 @@ from app.models.user import User
 from app.models.worker_task import WorkerTask, WorkerTaskItem
 from app.repositories.user_repository import UserRepository
 from app.repositories.worker_task_repository import WorkerTaskRepository
-from app.schemas.worker_task import WorkerCreateRequest, WorkerTaskCreateRequest
+from app.schemas.worker_task import WorkerCreateRequest, WorkerTaskCreateRequest, WorkerUpdateRequest
 from app.services.audit_service import AuditLogService
 
 VALID_TASK_TYPES: Set[str] = {"PICKING", "PACKING", "DISPATCH"}
@@ -125,6 +128,212 @@ class WorkerTaskService:
                 "created_role": "WAREHOUSE_WORKER",
                 "warehouse_id": target_warehouse_id,
             },
+        )
+        return worker
+
+    def delete_worker(self, worker_id: int, actor: User) -> Dict[str, object]:
+        """
+        Safely delete a WAREHOUSE_WORKER account with RBAC and FK integrity protection.
+        - ADMIN: can delete a warehouse worker in any warehouse.
+        - WAREHOUSE_MANAGER: can only delete warehouse workers belonging to their own warehouse.
+        - SHOP_OWNER / WAREHOUSE_WORKER: forbidden (403).
+        - Preserves historical records: blocks deletion (409 Conflict) if the worker has
+          assigned/created worker_tasks or created dispatches (no blind cascade delete).
+        - Nullifies optional alerts.user_id references to preserve alert history.
+        """
+        if actor.role not in ("ADMIN", "WAREHOUSE_MANAGER"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only warehouse managers or admins can delete warehouse worker accounts.",
+            )
+
+        if actor.role == "WAREHOUSE_MANAGER" and actor.location_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Warehouse manager is not assigned to a warehouse.",
+            )
+
+        worker = self.user_repo.get_by_id(worker_id)
+        if not worker:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Worker {worker_id} not found.",
+            )
+
+        if worker.role != "WAREHOUSE_WORKER":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Target user is not a warehouse worker.",
+            )
+
+        if worker.user_id == actor.user_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Users cannot delete their own account.",
+            )
+
+        if actor.role == "WAREHOUSE_MANAGER" and worker.location_id != actor.location_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Warehouse managers can only delete workers belonging to their own warehouse.",
+            )
+
+        # Protect historical operational records from cascade deletion or FK violations
+        task_count = (
+            self.db.query(WorkerTask)
+            .filter(
+                or_(
+                    WorkerTask.assigned_worker_id == worker_id,
+                    WorkerTask.assigned_by_user_id == worker_id,
+                )
+            )
+            .count()
+        )
+        dispatch_count = (
+            self.db.query(Dispatch)
+            .filter(Dispatch.created_by_user_id == worker_id)
+            .count()
+        )
+        if task_count > 0 or dispatch_count > 0:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"Cannot delete worker '{worker.name}': {task_count} task record(s) and "
+                    f"{dispatch_count} dispatch record(s) reference this account. "
+                    "Historical operational records must be preserved."
+                ),
+            )
+
+        deleted_id = worker.user_id
+        deleted_name = worker.name
+        deleted_email = worker.email
+        deleted_location_id = worker.location_id
+
+        try:
+            # Preserve any alert records by clearing optional user_id reference
+            self.db.query(Alert).filter(Alert.user_id == worker_id).update(
+                {Alert.user_id: None}, synchronize_session=False
+            )
+            self.db.delete(worker)
+            self.db.commit()
+        except IntegrityError as exc:
+            self.db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Cannot delete worker because dependent records exist in the database.",
+            ) from exc
+        except Exception:
+            self.db.rollback()
+            raise
+
+        AuditLogService.log_event(
+            event_type="WORKER_DELETED",
+            actor_id=actor.user_id,
+            actor_role=actor.role,
+            entity_type="USER",
+            entity_id=deleted_id,
+            location_id=deleted_location_id,
+            details={
+                "deleted_role": "WAREHOUSE_WORKER",
+                "worker_name": deleted_name,
+                "worker_email": deleted_email,
+                "warehouse_id": deleted_location_id,
+            },
+        )
+        return {
+            "message": f"Worker '{deleted_name}' deleted successfully.",
+            "worker_id": deleted_id,
+        }
+
+    def update_worker(self, worker_id: int, req: WorkerUpdateRequest, actor: User) -> User:
+        """
+        Update a WAREHOUSE_WORKER account (name, email, phone, and location_id for ADMIN).
+        - ADMIN: can update any warehouse worker.
+        - WAREHOUSE_MANAGER: can only update workers belonging to their own warehouse.
+        - SHOP_OWNER / WAREHOUSE_WORKER: forbidden (403).
+        """
+        if actor.role not in ("ADMIN", "WAREHOUSE_MANAGER"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only warehouse managers or admins can update warehouse worker accounts.",
+            )
+        if actor.role == "WAREHOUSE_MANAGER" and actor.location_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Warehouse manager is not assigned to a warehouse.",
+            )
+
+        worker = self.user_repo.get_by_id(worker_id)
+        if not worker:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Worker {worker_id} not found.",
+            )
+        if worker.role != "WAREHOUSE_WORKER":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Target user is not a warehouse worker.",
+            )
+        if actor.role == "WAREHOUSE_MANAGER" and worker.location_id != actor.location_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Warehouse managers can only update workers belonging to their own warehouse.",
+            )
+
+        updated_fields: List[str] = []
+        if req.name is not None:
+            cleaned_name = req.name.strip()
+            if len(cleaned_name) < 2:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Name must be at least 2 characters.")
+            worker.name = cleaned_name
+            updated_fields.append("name")
+
+        if req.email is not None:
+            norm_email = req.email.lower().strip()
+            if norm_email != worker.email:
+                existing = self.user_repo.get_by_email(norm_email)
+                if existing and existing.user_id != worker.user_id:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"A user with email '{req.email}' is already registered.",
+                    )
+                worker.email = norm_email
+                updated_fields.append("email")
+
+        if req.phone is not None:
+            worker.phone = req.phone.strip() or None
+            updated_fields.append("phone")
+
+        if req.location_id is not None and req.location_id != worker.location_id:
+            if actor.role != "ADMIN":
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Only admins can reassign workers to a different warehouse.",
+                )
+            wh = self.db.query(Location).filter(Location.location_id == req.location_id).first()
+            if not wh or wh.location_type not in ("MAIN_WAREHOUSE", "SUB_WAREHOUSE"):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Location {req.location_id} is not a valid warehouse.",
+                )
+            worker.location_id = req.location_id
+            updated_fields.append("location_id")
+
+        try:
+            self.db.commit()
+            self.db.refresh(worker)
+        except Exception:
+            self.db.rollback()
+            raise
+
+        AuditLogService.log_event(
+            event_type="WORKER_UPDATED",
+            actor_id=actor.user_id,
+            actor_role=actor.role,
+            entity_type="USER",
+            entity_id=worker.user_id,
+            location_id=worker.location_id,
+            details={"updated_fields": updated_fields, "warehouse_id": worker.location_id},
         )
         return worker
 

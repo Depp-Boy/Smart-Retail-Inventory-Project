@@ -17,6 +17,14 @@ class Order(Base):
     shop = relationship("Location", backref="orders")
     items = relationship("OrderItem", back_populates="order", cascade="all, delete-orphan")
 
+    @property
+    def shop_name(self):
+        return self.shop.location_name if self.shop else None
+
+    @property
+    def shop_address(self):
+        return self.shop.address if self.shop else None
+
 
 class OrderItem(Base):
     __tablename__ = "order_items"
@@ -29,3 +37,15 @@ class OrderItem(Base):
 
     order = relationship("Order", back_populates="items")
     product = relationship("Product")
+
+    @property
+    def product_name(self):
+        return self.product.product_name if self.product else None
+
+    @property
+    def sku(self):
+        return self.product.sku if self.product else None
+
+    @property
+    def unit(self):
+        return self.product.unit if self.product else None

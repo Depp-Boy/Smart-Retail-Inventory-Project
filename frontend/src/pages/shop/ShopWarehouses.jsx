@@ -13,17 +13,21 @@ export default function ShopWarehouses() {
   const { toast } = useToast();
   const [warehouses, setWarehouses] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
   const [selectedWarehouse, setSelectedWarehouse] = useState(null);
   const [detailsModalOpen, setDetailsModalOpen] = useState(false);
 
   const loadWarehouses = async () => {
     try {
       setLoading(true);
+      setError(null);
       const data = await shopService.getWarehouses();
-      setWarehouses(data);
+      setWarehouses(Array.isArray(data) ? data : []);
     } catch (err) {
       console.error(err);
-      toast.error('Failed to load warehouses.');
+      const msg = err?.detail || err?.message || 'Failed to load warehouses.';
+      setError(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
@@ -72,6 +76,17 @@ export default function ShopWarehouses() {
       {loading ? (
         <div className="py-24 flex justify-center">
           <LoadingSpinner size="lg" />
+        </div>
+      ) : error ? (
+        <div className="p-8 bg-red-50 border border-red-200 rounded-xl text-center space-y-3">
+          <p className="text-sm font-semibold text-red-800">{error}</p>
+          <Button size="sm" variant="primary" onClick={loadWarehouses}>
+            Retry Loading Warehouses
+          </Button>
+        </div>
+      ) : warehouses.length === 0 ? (
+        <div className="p-12 bg-white border border-gray-200 rounded-xl text-center text-sm text-gray-500">
+          No warehouses are registered in the network yet.
         </div>
       ) : (
         <div className="space-y-8">
@@ -155,15 +170,15 @@ export default function ShopWarehouses() {
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
               <div className="p-3 bg-white border border-gray-100 rounded-lg">
                 <span className="text-gray-400 block text-[10px] uppercase font-semibold">Proximity</span>
-                <span className="text-sm font-bold text-gray-900">{selectedWarehouse.distanceKm} km</span>
+                <span className="text-sm font-bold text-gray-900">{selectedWarehouse.distanceKm != null ? `${selectedWarehouse.distanceKm} km` : (selectedWarehouse.distance || '—')}</span>
               </div>
               <div className="p-3 bg-white border border-gray-100 rounded-lg">
                 <span className="text-gray-400 block text-[10px] uppercase font-semibold">Dispatch Window</span>
-                <span className="text-sm font-bold text-blue-700">{selectedWarehouse.dispatchSpeed}</span>
+                <span className="text-sm font-bold text-blue-700">{selectedWarehouse.dispatchSpeed || selectedWarehouse.leadTime || 'Next Day'}</span>
               </div>
               <div className="p-3 bg-white border border-gray-100 rounded-lg">
                 <span className="text-gray-400 block text-[10px] uppercase font-semibold">Storage Area</span>
-                <span className="text-sm font-bold text-gray-900">{selectedWarehouse.totalCapacitySqFt.toLocaleString()} sq.ft</span>
+                <span className="text-sm font-bold text-gray-900">{selectedWarehouse.totalCapacitySqFt != null ? `${Number(selectedWarehouse.totalCapacitySqFt).toLocaleString()} sq.ft` : 'Standard'}</span>
               </div>
               <div className="p-3 bg-white border border-gray-100 rounded-lg">
                 <span className="text-gray-400 block text-[10px] uppercase font-semibold">Facility Manager</span>

@@ -26,6 +26,35 @@ class WorkerTask(Base):
     dispatch = relationship("Dispatch", back_populates="tasks")
     items = relationship("WorkerTaskItem", back_populates="task", cascade="all, delete-orphan")
 
+    @property
+    def worker_name(self):
+        return self.assigned_worker.name if self.assigned_worker else None
+
+    @property
+    def assigned_by_name(self):
+        return self.assigned_by_user.name if self.assigned_by_user else None
+
+    @property
+    def order_id(self):
+        if self.dispatch is not None:
+            return self.dispatch.order_id
+        if self.allocation is not None and self.allocation.order_item is not None:
+            return self.allocation.order_item.order_id
+        return None
+
+    @property
+    def shop_name(self):
+        if self.dispatch is not None and self.dispatch.order is not None and self.dispatch.order.shop is not None:
+            return self.dispatch.order.shop.location_name
+        if (
+            self.allocation is not None
+            and self.allocation.order_item is not None
+            and self.allocation.order_item.order is not None
+            and self.allocation.order_item.order.shop is not None
+        ):
+            return self.allocation.order_item.order.shop.location_name
+        return None
+
 
 class WorkerTaskItem(Base):
     __tablename__ = "worker_task_items"
@@ -38,3 +67,15 @@ class WorkerTaskItem(Base):
 
     task = relationship("WorkerTask", back_populates="items")
     product = relationship("Product")
+
+    @property
+    def product_name(self):
+        return self.product.product_name if self.product else None
+
+    @property
+    def sku(self):
+        return self.product.sku if self.product else None
+
+    @property
+    def unit(self):
+        return self.product.unit if self.product else None

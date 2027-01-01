@@ -1,5 +1,5 @@
 ﻿import { useState, useEffect } from "react";
-import { PlusCircle, Edit2, Package } from "lucide-react";
+import { PlusCircle, Edit2, RefreshCw } from "lucide-react";
 import { warehouseService } from "../../services/warehouseService";
 import { useToast } from "../../context/ToastContext";
 import PageHeader from "../../components/ui/PageHeader";
@@ -10,45 +10,11 @@ import Modal from "../../components/ui/Modal";
 import DataTable from "../../components/common/DataTable";
 
 const STATUS_BADGE = { "In Stock": "success", "Low Stock": "warning", "Out of Stock": "danger" };
-const CATEGORIES = ["All", "Grains & Cereals", "Sweeteners", "Flour & Grains", "Spices & Salt", "Edible Oils", "Dal & Pulses"];
-
-function InventoryForm({ form, setForm, onSubmit, loading, isEdit }) {
-  const fields = [
-    { key: "productName", label: "Product Name", required: true },
-    { key: "sku", label: "SKU", required: true },
-    { key: "category", label: "Category", required: false },
-    { key: "totalQuantity", label: "Total Quantity", type: "number", required: true },
-    { key: "reservedQuantity", label: "Reserved Quantity", type: "number", required: false },
-    { key: "unit", label: "Unit (e.g. kg)", required: false },
-    { key: "aisleLocation", label: "Aisle Location", required: false },
-    { key: "supplierId", label: "Supplier ID", required: false },
-  ];
-  return (
-    <form onSubmit={onSubmit} className="space-y-4">
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        {fields.map(({ key, label, type, required }) => (
-          <div key={key}>
-            <label className="block text-sm font-medium text-gray-700 mb-1">{label}{required && <span className="text-red-500 ml-0.5">*</span>}</label>
-            <input
-              type={type || "text"}
-              value={form[key] ?? ""}
-              onChange={(e) => setForm((p) => ({ ...p, [key]: e.target.value }))}
-              required={required}
-              className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-            />
-          </div>
-        ))}
-      </div>
-      <div className="flex justify-end gap-3 pt-2">
-        <Button type="submit" variant="primary" disabled={loading}>{loading ? "Saving…" : isEdit ? "Update Stock" : "Add Entry"}</Button>
-      </div>
-    </form>
-  );
-}
 
 export default function WarehouseInventory() {
   const { toast } = useToast();
   const [inventory, setInventory] = useState([]);
+  const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [categoryFilter, setCategoryFilter] = useState("All");
   const [statusFilter, setStatusFilter] = useState("All");
@@ -57,9 +23,27 @@ export default function WarehouseInventory() {
   const [form, setForm] = useState({});
   const [saving, setSaving] = useState(false);
 
+  const loadData = async () => {
+    setLoading(true);
+    try {
+      const [invList, prodList] = await Promise.all([
+        warehouseService.getInventory(),
+        warehouseService.getProducts().catch(() => []),
+      ]);
+      setInventory(invList);
+      setProducts(prodList);
+    } catch (err) {
+      toast.error(err?.detail || err?.message || "Failed to load warehouse inventory.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
   useEffect(() => {
-    warehouseService.getInventory().then(setInventory).finally(() => setLoading(false));
+    loadData();
   }, []);
+
+  const categories = ["All", ...Array.from(new Set(inventory.map((i) => i.category).filter(Boolean)))];
 
   const filtered = inventory.filter((i) => {
     const catOk = categoryFilter === "All" || i.category === categoryFilter;
@@ -71,49 +55,95 @@ export default function WarehouseInventory() {
     e.preventDefault();
     setSaving(true);
     try {
-      const item = await warehouseService.addStockEntry(form);
-      setInventory((p) => [item, ...p]);
+      await warehouseService.addStockEntry(form);
       setAddOpen(false);
       setForm({});
-      toast.success("Stock entry added.");
-    } catch { toast.error("Failed to add entry."); }
-    finally { setSaving(false); }
+      await loadData();
+      toast.success("Stock entry added to warehouse inventory.");
+    } catch (err) {
+      toast.error(err?.detail || err?.message || "Failed to add stock entry.");
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleEdit = async (e) => {
     e.preventDefault();
     setSaving(true);
     try {
-      const item = await warehouseService.updateStock(editItem.id, form);
-      setInventory((p) => p.map((i) => i.id === item.id ? item : i));
+      await warehouseService.updateStock(editItem.id, {
+        ...form,
+        productId: editItem.productId,
+        previousQuantity: editItem.totalQuantity,
+      });
       setEditItem(null);
-      toast.success("Stock updated.");
-    } catch { toast.error("Failed to update stock."); }
-    finally { setSaving(false); }
+      await loadData();
+      toast.success("Warehouse stock updated.");
+    } catch (err) {
+      toast.error(err?.detail || err?.message || "Failed to update stock.");
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const openEdit = (row) => { setEditItem(row); setForm({ ...row }); };
+  const openEdit = (row) => {
+    setEditItem(row);
+    setForm({ ...row });
+  };
 
   const columns = [
-    { key: "productName", label: "Product", sortable: true, render: (v, r) => (
-      <div><p className="font-medium text-gray-900">{v}</p><p className="text-xs text-gray-500 font-mono">{r.sku}</p></div>
-    )},
+    {
+      key: "productName",
+      label: "Product",
+      sortable: true,
+      render: (v, r) => (
+        <div>
+          <p className="font-medium text-gray-900">#{r.productId} — {v}</p>
+          <p className="text-xs text-gray-500 font-mono">{r.sku}</p>
+        </div>
+      ),
+    },
     { key: "category", label: "Category", sortable: true },
     { key: "totalQuantity", label: "Total", sortable: true, render: (v, r) => `${v} ${r.unit}` },
     { key: "reservedQuantity", label: "Reserved", sortable: true, render: (v, r) => `${v} ${r.unit}` },
-    { key: "availableQuantity", label: "Available", sortable: true, render: (v, r) => (
-      <span className={v <= 50 ? "text-orange-700 font-semibold" : "text-green-700 font-semibold"}>{v} {r.unit}</span>
-    )},
+    {
+      key: "availableQuantity",
+      label: "Available",
+      sortable: true,
+      render: (v, r) => (
+        <span className={v <= 50 ? "text-orange-700 font-semibold" : "text-green-700 font-semibold"}>
+          {v} {r.unit}
+        </span>
+      ),
+    },
     { key: "aisleLocation", label: "Aisle", render: (v) => <span className="text-gray-600 text-sm">{v}</span> },
     { key: "status", label: "Status", render: (v) => <Badge variant={STATUS_BADGE[v] || "neutral"}>{v}</Badge> },
-    { key: "lastAuditDate", label: "Last Audit", render: (v) => <span className="text-xs text-gray-500">{v}</span> },
+    { key: "lastAuditDate", label: "Last Updated", render: (v) => <span className="text-xs text-gray-500">{v}</span> },
   ];
 
   return (
     <div className="p-4 md:p-6 space-y-6">
       <div className="flex items-center justify-between flex-wrap gap-4">
-        <PageHeader title="Warehouse Inventory" subtitle="Manage all warehouse stock — view, update, and audit inventory counts." />
-        <Button variant="primary" size="sm" icon={PlusCircle} onClick={() => { setForm({}); setAddOpen(true); }}>Add Stock Entry</Button>
+        <PageHeader
+          title="Warehouse Inventory"
+          subtitle="Manage all warehouse stock — view, adjust, and audit inventory counts."
+        />
+        <div className="flex gap-2">
+          <Button variant="ghost" size="sm" icon={RefreshCw} onClick={loadData} disabled={loading}>
+            Refresh
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            icon={PlusCircle}
+            onClick={() => {
+              setForm({ productId: products[0]?.productId || "", totalQuantity: 50 });
+              setAddOpen(true);
+            }}
+          >
+            Add Stock Entry
+          </Button>
+        </div>
       </div>
 
       {/* Filters */}
@@ -121,16 +151,26 @@ export default function WarehouseInventory() {
         <div className="flex flex-wrap gap-3 items-center">
           <div>
             <label className="text-xs text-gray-500 mr-1">Category:</label>
-            <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}
-              className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
-              {CATEGORIES.map((c) => <option key={c}>{c}</option>)}
+            <select
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+              className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              {categories.map((c) => (
+                <option key={c}>{c}</option>
+              ))}
             </select>
           </div>
           <div>
             <label className="text-xs text-gray-500 mr-1">Status:</label>
-            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}
-              className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
-              {["All", "In Stock", "Low Stock", "Out of Stock"].map((s) => <option key={s}>{s}</option>)}
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              {["All", "In Stock", "Low Stock", "Out of Stock"].map((s) => (
+                <option key={s}>{s}</option>
+              ))}
             </select>
           </div>
           <span className="text-sm text-gray-500 ml-auto">{filtered.length} products</span>
@@ -144,20 +184,95 @@ export default function WarehouseInventory() {
         loading={loading}
         emptyMessage="No inventory items found."
         actions={(row) => (
-          <button onClick={() => openEdit(row)} className="text-blue-600 hover:text-blue-800 p-1 rounded">
+          <button
+            onClick={() => openEdit(row)}
+            title="Adjust Stock"
+            className="text-blue-600 hover:text-blue-800 p-1 rounded"
+          >
             <Edit2 className="w-4 h-4" />
           </button>
         )}
       />
 
-      {/* Add Modal */}
-      <Modal isOpen={addOpen} onClose={() => setAddOpen(false)} title="Add Stock Entry" size="lg">
-        <InventoryForm form={form} setForm={setForm} onSubmit={handleAdd} loading={saving} isEdit={false} />
+      {/* Add Stock Modal */}
+      <Modal isOpen={addOpen} onClose={() => setAddOpen(false)} title="Add Stock Entry" size="md">
+        <form onSubmit={handleAdd} className="space-y-4">
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">
+              Select Product <span className="text-red-500">*</span>
+            </label>
+            <select
+              required
+              value={form.productId || ""}
+              onChange={(e) => setForm((p) => ({ ...p, productId: e.target.value }))}
+              className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              <option value="">— Select product —</option>
+              {products.map((p) => (
+                <option key={p.productId} value={p.productId}>
+                  #{p.productId} — {p.name} ({p.sku})
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">
+              Quantity to Add <span className="text-red-500">*</span>
+            </label>
+            <input
+              type="number"
+              min={1}
+              required
+              value={form.totalQuantity ?? ""}
+              onChange={(e) => setForm((p) => ({ ...p, totalQuantity: e.target.value }))}
+              className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+          <div className="flex justify-end gap-3 pt-2">
+            <Button type="button" variant="ghost" onClick={() => setAddOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" disabled={saving}>
+              {saving ? "Adding…" : "Add Stock"}
+            </Button>
+          </div>
+        </form>
       </Modal>
 
-      {/* Edit Modal */}
-      <Modal isOpen={!!editItem} onClose={() => setEditItem(null)} title={`Update Stock — ${editItem?.productName || ""}`} size="lg">
-        <InventoryForm form={form} setForm={setForm} onSubmit={handleEdit} loading={saving} isEdit />
+      {/* Edit Stock Modal */}
+      <Modal
+        isOpen={!!editItem}
+        onClose={() => setEditItem(null)}
+        title={`Adjust Stock — ${editItem?.productName || ""}`}
+        size="md"
+      >
+        <form onSubmit={handleEdit} className="space-y-4">
+          <div className="bg-gray-50 rounded-lg p-3 text-xs text-gray-600 flex justify-between">
+            <span>Current Physical Stock: <strong>{editItem?.totalQuantity} {editItem?.unit}</strong></span>
+            <span>Reserved: <strong>{editItem?.reservedQuantity} {editItem?.unit}</strong></span>
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">
+              New Total Quantity <span className="text-red-500">*</span>
+            </label>
+            <input
+              type="number"
+              min={editItem?.reservedQuantity || 0}
+              required
+              value={form.totalQuantity ?? ""}
+              onChange={(e) => setForm((p) => ({ ...p, totalQuantity: e.target.value }))}
+              className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+          <div className="flex justify-end gap-3 pt-2">
+            <Button type="button" variant="ghost" onClick={() => setEditItem(null)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" disabled={saving}>
+              {saving ? "Updating…" : "Update Stock"}
+            </Button>
+          </div>
+        </form>
       </Modal>
     </div>
   );

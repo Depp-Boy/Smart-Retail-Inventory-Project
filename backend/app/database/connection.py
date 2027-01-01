@@ -1,4 +1,4 @@
-﻿import time
+import time
 from typing import Any, Dict
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
@@ -21,14 +21,16 @@ def get_engine() -> Engine:
         # Enforce SSL for remote PostgreSQL/Supabase instances
         if "localhost" not in settings.DATABASE_URL and "127.0.0.1" not in settings.DATABASE_URL:
             connect_args["sslmode"] = "require"
+            connect_args["connect_timeout"] = 5
 
         _engine = create_engine(
             settings.sqlalchemy_database_uri,
             connect_args=connect_args,
-            pool_size=10,
-            max_overflow=5,
+            pool_size=3,
+            max_overflow=2,
+            pool_timeout=15,
             pool_pre_ping=True,
-            pool_recycle=300,
+            pool_recycle=180,
             echo=settings.DEBUG,
             future=True,
         )

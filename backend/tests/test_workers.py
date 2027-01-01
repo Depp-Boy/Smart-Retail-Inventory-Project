@@ -716,3 +716,174 @@ def test_create_worker_authorization_password_hashing_and_audit(
         assert "ArjunSecurePassword2" not in str(admin_audit)
 
     AuditLogService.close_client()
+
+
+def test_delete_worker_rbac_integrity_and_audit(client: TestClient, sample_locations, sample_users, sample_product, db_session, auth_headers):
+    from unittest.mock import patch
+    import mongomock
+    from app.services.audit_service import AuditLogService
+    from app.models.worker_task import WorkerTask
+
+    wh1_id = sample_locations["warehouse"].location_id
+    wh2 = Location(location_name="Secondary Hub Delete Test", location_type="SUB_WAREHOUSE", address="Zone Z")
+    db_session.add(wh2)
+    db_session.commit()
+    db_session.refresh(wh2)
+
+    # Create disposable workers in WH1 and WH2
+    w1_res = client.post(
+        "/api/v1/workers/",
+        headers=auth_headers("manager"),
+        json={"name": "Temp Picker WH1", "email": "temp.wh1@test.com", "password": "Password123"},
+    )
+    assert w1_res.status_code == 201
+    w1_id = w1_res.json()["user_id"]
+
+    w2_res = client.post(
+        "/api/v1/workers/",
+        headers=auth_headers("admin"),
+        json={"name": "Temp Picker WH2", "email": "temp.wh2@test.com", "password": "Password123", "location_id": wh2.location_id},
+    )
+    assert w2_res.status_code == 201
+    w2_id = w2_res.json()["user_id"]
+
+    mock_client = mongomock.MongoClient()
+    AuditLogService.set_client_for_testing(mock_client)
+    col = mock_client["smart_retail_audit"]["audit_logs"]
+
+    with patch("app.services.audit_service.get_settings") as mock_settings:
+        mock_settings.return_value.MONGODB_URL = "mongomock://test"
+        mock_settings.return_value.MONGODB_DB_NAME = "smart_retail_audit"
+        mock_settings.return_value.MONGODB_COLLECTION_NAME = "audit_logs"
+
+        # 1. Unauthorized roles receive HTTP 403
+        assert client.delete(f"/api/v1/workers/{w1_id}", headers=auth_headers("shop_owner")).status_code == 403
+        assert client.delete(f"/api/v1/workers/{w1_id}", headers=auth_headers("worker")).status_code == 403
+
+        # 2. Warehouse Manager cannot delete worker from another warehouse (403)
+        cross_wh = client.delete(f"/api/v1/workers/{w2_id}", headers=auth_headers("manager"))
+        assert cross_wh.status_code == 403
+
+        # 3. Non-existent worker ID returns HTTP 404
+        not_found = client.delete("/api/v1/workers/999999", headers=auth_headers("admin"))
+        assert not_found.status_code == 404
+
+        # 4. Non-worker account cannot be deleted via /workers/{id} (400)
+        shop_user_id = sample_users["shop_owner"].user_id
+        non_worker = client.delete(f"/api/v1/workers/{shop_user_id}", headers=auth_headers("admin"))
+        assert non_worker.status_code == 400
+
+        # 5. Worker with existing historical tasks cannot be deleted (409 Conflict, preserves tasks)
+        fixture_data = setup_worker_task_fixture(db_session, sample_locations, sample_product)
+        existing_worker_id = sample_users["worker"].user_id
+        task_res = client.post(
+            "/api/v1/tasks/",
+            headers=auth_headers("manager"),
+            json={
+                "assigned_worker_id": existing_worker_id,
+                "task_type": "PICKING",
+                "allocation_id": fixture_data["alloc"].allocation_id,
+                "items": [{"product_id": sample_product.product_id, "quantity": "5.00"}],
+            },
+        )
+        assert task_res.status_code == 201
+        conflict_res = client.delete(f"/api/v1/workers/{existing_worker_id}", headers=auth_headers("manager"))
+        assert conflict_res.status_code == 409
+        assert db_session.query(User).filter(User.user_id == existing_worker_id).first() is not None
+        assert db_session.query(WorkerTask).filter(WorkerTask.assigned_worker_id == existing_worker_id).count() == 1
+
+        # 6. Authorized WAREHOUSE_MANAGER deletes worker in own warehouse (200 OK)
+        del_mgr = client.delete(f"/api/v1/workers/{w1_id}", headers=auth_headers("manager"))
+        assert del_mgr.status_code == 200
+        assert "deleted successfully" in del_mgr.json()["message"]
+        assert db_session.query(User).filter(User.user_id == w1_id).first() is None
+
+        # Verify worker disappears from GET /api/v1/workers/
+        listed_ids = [w["user_id"] for w in client.get("/api/v1/workers/", headers=auth_headers("manager")).json()]
+        assert w1_id not in listed_ids
+
+        # Verify MongoDB WORKER_DELETED audit event
+        mgr_audit = col.find_one({"event_type": "WORKER_DELETED", "entity_id": w1_id})
+        assert mgr_audit is not None
+        assert mgr_audit["actor_role"] == "WAREHOUSE_MANAGER"
+        assert mgr_audit["location_id"] == wh1_id
+        assert mgr_audit["details"]["worker_name"] == "Temp Picker WH1"
+
+        # 7. Authorized ADMIN deletes worker in WH2 (200 OK)
+        del_admin = client.delete(f"/api/v1/workers/{w2_id}", headers=auth_headers("admin"))
+        assert del_admin.status_code == 200
+        assert db_session.query(User).filter(User.user_id == w2_id).first() is None
+
+        admin_audit = col.find_one({"event_type": "WORKER_DELETED", "entity_id": w2_id})
+        assert admin_audit is not None
+        assert admin_audit["actor_role"] == "ADMIN"
+        assert admin_audit["location_id"] == wh2.location_id
+
+    AuditLogService.close_client()
+
+
+def test_update_worker_rbac_persistence_and_audit(client: TestClient, sample_locations, sample_users, db_session, auth_headers):
+    from unittest.mock import patch
+    import mongomock
+    from app.services.audit_service import AuditLogService
+
+    wh1_id = sample_locations["warehouse"].location_id
+    wh2 = Location(location_name="Secondary Hub Edit Test", location_type="SUB_WAREHOUSE", address="Zone Y")
+    db_session.add(wh2)
+    db_session.commit()
+    db_session.refresh(wh2)
+
+    w1 = sample_users["worker"]
+    w2 = User(
+        name="WH2 Edit Worker",
+        email="wh2.edit.worker@test.com",
+        password_hash=hash_password("Pass1234"),
+        role="WAREHOUSE_WORKER",
+        location_id=wh2.location_id,
+    )
+    db_session.add(w2)
+    db_session.commit()
+    db_session.refresh(w2)
+
+    mock_client = mongomock.MongoClient()
+    AuditLogService.set_client_for_testing(mock_client)
+    col = mock_client["smart_retail_audit"]["audit_logs"]
+
+    with patch("app.services.audit_service.get_settings") as mock_settings:
+        mock_settings.return_value.MONGODB_URL = "mongomock://test"
+        mock_settings.return_value.MONGODB_DB_NAME = "smart_retail_audit"
+        mock_settings.return_value.MONGODB_COLLECTION_NAME = "audit_logs"
+
+        # Unauthorized roles receive 403
+        assert client.put(f"/api/v1/workers/{w1.user_id}", headers=auth_headers("shop_owner"), json={"name": "Hack"}).status_code == 403
+        assert client.put(f"/api/v1/workers/{w1.user_id}", headers=auth_headers("worker"), json={"name": "Self Edit"}).status_code == 403
+
+        # Manager cannot edit worker from another warehouse (403)
+        assert client.put(f"/api/v1/workers/{w2.user_id}", headers=auth_headers("manager"), json={"name": "Cross WH"}).status_code == 403
+
+        # Non-existent worker returns 404
+        assert client.put("/api/v1/workers/999999", headers=auth_headers("admin"), json={"name": "Ghost"}).status_code == 404
+
+        # Manager updates worker in own warehouse (200)
+        res = client.put(
+            f"/api/v1/workers/{w1.user_id}",
+            headers=auth_headers("manager"),
+            json={"name": "Updated Worker Name", "phone": "+91 99887 76655"},
+        )
+        assert res.status_code == 200
+        body = res.json()
+        assert body["name"] == "Updated Worker Name"
+        assert body["phone"] == "+91 99887 76655"
+        assert body["location_id"] == wh1_id
+
+        db_session.expire_all()
+        db_w1 = db_session.query(User).filter(User.user_id == w1.user_id).first()
+        assert db_w1.name == "Updated Worker Name"
+        assert db_w1.phone == "+91 99887 76655"
+
+        audit_doc = col.find_one({"event_type": "WORKER_UPDATED", "entity_id": w1.user_id})
+        assert audit_doc is not None
+        assert audit_doc["actor_role"] == "WAREHOUSE_MANAGER"
+
+    AuditLogService.close_client()
+

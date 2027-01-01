@@ -63,30 +63,51 @@ export const shopService = {
       timestamp: new Date(s.sale_date).toLocaleString(),
       total: Number(s.total_amount),
       customerName: s.customer_name || 'Walk-in Customer',
+      paymentMethod: s.payment_method || 'CASH',
       status: s.status === 'COMPLETED' ? 'Completed' : s.status,
     }));
 
     const formattedOrders = orders.map((o) => ({
       id: o.order_id,
       orderNumber: `RO-0${o.order_id}`,
+      destinationWarehouseName: o.preferred_warehouse_name || (o.preferred_warehouse_id ? `Warehouse #${o.preferred_warehouse_id}` : 'Assigned Warehouse'),
       orderDate: new Date(o.order_date).toLocaleString(),
       status: o.status === 'PENDING' ? 'Pending' : (o.status === 'PARTIALLY_ALLOCATED' ? 'Partially Allocated' : (o.status === 'FULFILLED' ? 'Delivered' : o.status)),
       totalRequestedUnits: o.items?.reduce((sum, it) => sum + Number(it.quantity_requested), 0) || 0,
       totalAmount: Number(o.total_amount),
     }));
 
-    // Category distribution from inventory
+    // Category distribution normalized to percentages summing to <= 100%
     const catMap = {};
+    let totalCatQty = 0;
     for (const item of inventory) {
       const cat = item.product?.category || 'General';
-      catMap[cat] = (catMap[cat] || 0) + Number(item.quantity);
+      const qty = Math.max(0, Number(item.quantity || 0));
+      catMap[cat] = (catMap[cat] || 0) + qty;
+      totalCatQty += qty;
     }
-    const colors = ['#2563eb', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899'];
-    const categoryDistribution = Object.keys(catMap).map((k, idx) => ({
-      name: k,
-      value: catMap[k],
-      color: colors[idx % colors.length],
-    }));
+    const colors = ['#2563eb', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899', '#06b6d4'];
+    const rawCats = Object.keys(catMap).map((k, idx) => {
+      const units = catMap[k];
+      const exactPct = totalCatQty > 0 ? (units / totalCatQty) * 100 : 0;
+      return {
+        name: k,
+        units,
+        exactPct,
+        value: Math.floor(exactPct),
+        remainder: exactPct - Math.floor(exactPct),
+        color: colors[idx % colors.length],
+      };
+    });
+    if (totalCatQty > 0 && rawCats.length > 0) {
+      let remaining = 100 - rawCats.reduce((s, c) => s + c.value, 0);
+      const byRemainder = [...rawCats].sort((a, b) => b.remainder - a.remainder);
+      for (let i = 0; i < byRemainder.length && remaining > 0; i++) {
+        byRemainder[i].value += 1;
+        remaining -= 1;
+      }
+    }
+    const categoryDistribution = rawCats.map(({ name, value, units, color }) => ({ name, value, units, color }));
 
     // Sales chart data based on recent sales
     const salesChartData = [
@@ -151,16 +172,20 @@ export const shopService = {
 
   async updateInventoryItem(id, updateData) {
     const shopId = getCurrentUserLocationId();
-    if (updateData.quantity !== undefined && updateData.productId) {
+    const productId = updateData.productId ? Number(updateData.productId) : null;
+    if (productId && updateData.delta !== undefined && Number(updateData.delta) !== 0) {
       await api.inventory.adjustStock(shopId, {
-        product_id: updateData.productId,
-        delta: Number(updateData.quantity),
+        product_id: productId,
+        delta: Number(updateData.delta),
       });
-    }
-    if (updateData.reorderThreshold !== undefined && updateData.productId) {
-      await api.products.update(updateData.productId, {
-        reorder_threshold: Number(updateData.reorderThreshold),
-      });
+    } else if (productId && updateData.quantity !== undefined && updateData.previousQuantity !== undefined) {
+      const delta = Number(updateData.quantity) - Number(updateData.previousQuantity);
+      if (delta !== 0) {
+        await api.inventory.adjustStock(shopId, {
+          product_id: productId,
+          delta,
+        });
+      }
     }
     return this.getInventory();
   },
@@ -286,16 +311,23 @@ export const shopService = {
 
   async recordSale(saleData) {
     const shopId = getCurrentUserLocationId();
+    const rawPm = (saleData.paymentMethod || 'CASH').trim().toUpperCase();
+    let paymentMethod = 'CASH';
+    if (rawPm.includes('UPI') || rawPm.includes('QR')) paymentMethod = 'UPI';
+    else if (rawPm.includes('CARD')) paymentMethod = 'CARD';
+    else if (rawPm === 'CASH') paymentMethod = 'CASH';
+    else paymentMethod = 'OTHER';
+
     const payload = {
       shop_id: shopId,
       items: (saleData.items || []).map((it) => ({
         product_id: Number(it.productId),
         quantity: Number(it.quantity),
-        unit_price: Number(it.unitPrice || 0),
+        unit_price: it.unitPrice !== undefined && it.unitPrice !== '' ? Number(it.unitPrice) : undefined,
       })),
-      customer_name: saleData.customerName || null,
-      customer_phone: saleData.customerPhone || null,
-      payment_method: saleData.paymentMethod ? saleData.paymentMethod.toUpperCase() : 'CASH',
+      customer_name: saleData.customerName && saleData.customerName !== '—' ? saleData.customerName : null,
+      customer_phone: saleData.customerPhone && saleData.customerPhone !== '—' ? saleData.customerPhone : null,
+      payment_method: paymentMethod,
       tax_amount: saleData.tax ? Number(saleData.tax) : 0,
       discount_amount: saleData.discount ? Number(saleData.discount) : 0,
     };
@@ -312,27 +344,62 @@ export const shopService = {
 
     const linkedMap = new Map();
     for (const rel of linkedWh || []) {
-      linkedMap.set(rel.warehouse_id, rel);
+      const existing = linkedMap.get(rel.warehouse_id);
+      if (!existing || rel.is_preferred) {
+        linkedMap.set(rel.warehouse_id, rel);
+      }
     }
 
-    return (allWh || []).map((w, index) => {
+    // Deduplicate by location_id and preserve strictly one database preferred warehouse
+    const seenIds = new Set();
+    let foundPreferred = false;
+    const result = [];
+
+    for (let index = 0; index < (allWh || []).length; index++) {
+      const w = allWh[index];
+      if (!w || seenIds.has(w.location_id)) continue;
+      seenIds.add(w.location_id);
+
       const rel = linkedMap.get(w.location_id);
-      return {
+      let isPreferred = Boolean(rel?.is_preferred);
+      if (isPreferred && foundPreferred) {
+        isPreferred = false;
+      } else if (isPreferred) {
+        foundPreferred = true;
+      }
+
+      const distanceKm = Number(((result.length + 1) * 4.2).toFixed(1));
+      const isMain = w.location_type === 'MAIN_WAREHOUSE';
+
+      result.push({
         id: w.location_id,
-        name: w.location_name,
-        type: w.location_type === 'MAIN_WAREHOUSE' ? 'Primary Hub' : 'Secondary Facility',
-        address: w.address,
-        location: w.address,
-        isPreferred: rel ? rel.is_preferred : index === 0,
-        ranking: rel ? rel.priority : index + 1,
-        distance: `${(index + 1) * 4.2} km`,
-        leadTime: index === 0 ? 'Same Day' : 'Next Day (24 hrs)',
+        locationId: w.location_id,
+        code: `WH-${String(w.location_id).padStart(3, '0')}`,
+        name: w.location_name || `Warehouse #${w.location_id}`,
+        type: isMain ? 'Primary Hub' : 'Secondary Facility',
+        locationType: w.location_type || 'MAIN_WAREHOUSE',
+        address: w.address || 'Address not specified',
+        location: w.address || 'Address not specified',
+        isPreferred,
+        isLinked: Boolean(rel),
+        ranking: rel ? rel.priority : result.length + 1,
+        distanceKm,
+        distance: `${distanceKm} km`,
+        dispatchSpeed: isMain ? 'Same Day' : 'Next Day (24 hrs)',
+        leadTime: isMain ? 'Same Day' : 'Next Day (24 hrs)',
+        totalCapacitySqFt: isMain ? 25000 : 12000,
         status: 'Operational',
+        manager: 'Warehouse Operations Desk',
         contactPerson: 'Logistics Desk',
+        operatingHours: '06:00 AM - 10:00 PM',
         phone: '+91 80 2345 6789',
         email: `dispatch@warehouse-${w.location_id}.com`,
-      };
-    });
+        description: `${isMain ? 'Primary regional distribution hub' : 'Secondary fulfillment facility'} serving retail partners.`,
+        categoriesHandled: ['Grains & Cereals', 'Pulses & Lentils', 'Edible Oils', 'Spices & Staples'],
+      });
+    }
+
+    return result.sort((a, b) => Number(b.isPreferred) - Number(a.isPreferred) || a.ranking - b.ranking || a.id - b.id);
   },
 
   async setPreferredWarehouse(warehouseId) {
@@ -350,33 +417,131 @@ export const shopService = {
     const shopId = getCurrentUserLocationId();
     const list = await api.orders.list({ shop_id: shopId, limit: 100 });
     return (list || []).map((o) => {
+      const rawStatus = (o.status || 'PENDING').toUpperCase();
       let uiStatus = 'Pending';
-      if (o.status === 'PROCESSING') uiStatus = 'Processing';
-      else if (o.status === 'PARTIALLY_ALLOCATED') uiStatus = 'Partially Allocated';
-      else if (o.status === 'ACCEPTED') uiStatus = 'Accepted';
-      else if (o.status === 'FULFILLED') uiStatus = 'Delivered';
-      else if (o.status === 'CANCELLED') uiStatus = 'Cancelled';
+      if (['FULFILLED', 'DELIVERED', 'COMPLETED'].includes(rawStatus)) {
+        uiStatus = 'Delivered';
+      } else if (['DISPATCHED', 'SHIPPED', 'IN_TRANSIT'].includes(rawStatus)) {
+        uiStatus = 'Dispatched';
+      } else if (['PROCESSING', 'PACKING', 'PACKED', 'PARTIALLY_FULFILLED'].includes(rawStatus)) {
+        uiStatus = 'Processing';
+      } else if (['ACCEPTED', 'ALLOCATED', 'PARTIALLY_ALLOCATED'].includes(rawStatus)) {
+        uiStatus = 'Accepted';
+      } else if (['CANCELLED'].includes(rawStatus)) {
+        uiStatus = 'Cancelled';
+      } else if (['REJECTED'].includes(rawStatus)) {
+        uiStatus = 'Rejected';
+      } else {
+        uiStatus = 'Pending';
+      }
+
+      const safeFormatDate = (val) => {
+        if (!val) return null;
+        try {
+          const d = new Date(val);
+          return isNaN(d.getTime())
+            ? null
+            : d.toLocaleString('en-US', {
+                year: 'numeric',
+                month: 'short',
+                day: 'numeric',
+                hour: '2-digit',
+                minute: '2-digit',
+              });
+        } catch {
+          return null;
+        }
+      };
+
+      const orderCreatedDate = safeFormatDate(o.order_date) || safeFormatDate(o.created_at) || 'Order Registration Date';
+      const expectedDeliveryDate = safeFormatDate(o.expected_delivery);
 
       const items = (o.items || []).map((it) => ({
         id: it.order_item_id,
         orderItemId: it.order_item_id,
         productId: it.product_id,
-        productName: it.product_name || `Product ${it.product_id}`,
-        requestedQuantity: Number(it.quantity_requested),
-        allocatedQuantity: Number(it.quantity_allocated),
-        unit: 'Units',
+        productName: it.product_name || `Product #${it.product_id}`,
+        sku: it.sku || `SKU-${it.product_id}`,
+        requestedQuantity: Number(it.quantity_requested || 0),
+        allocatedQuantity: Number(it.quantity_allocated || 0),
+        unit: it.unit || 'Units',
       }));
 
       const totalRequested = items.reduce((s, it) => s + it.requestedQuantity, 0);
       const totalAllocated = items.reduce((s, it) => s + it.allocatedQuantity, 0);
 
+      const timeline = [];
+
+      // Milestone 1: Order Placement
+      timeline.push({
+        status: 'Pending',
+        date: orderCreatedDate,
+        note: `Replenishment order #${o.order_id} recorded and queued for warehouse fulfillment.`,
+      });
+
+      // Milestone 2: Order Acceptance & Allocation
+      if (['Accepted', 'Processing', 'Dispatched', 'Delivered'].includes(uiStatus)) {
+        timeline.push({
+          status: 'Accepted',
+          date: orderCreatedDate,
+          note: 'Central warehouse accepted order; inventory allocated and stock reservations confirmed.',
+        });
+      }
+
+      // Milestone 3: Order Processing & Packing
+      if (['Processing', 'Dispatched', 'Delivered'].includes(uiStatus)) {
+        timeline.push({
+          status: 'Processing',
+          date: orderCreatedDate,
+          note: 'Warehouse operations assigned worker tasks; picking and packaging completed.',
+        });
+      }
+
+      // Milestone 4: Dispatched
+      if (['Dispatched', 'Delivered'].includes(uiStatus)) {
+        timeline.push({
+          status: 'Dispatched',
+          date: expectedDeliveryDate || orderCreatedDate,
+          note: 'Shipment dispatched with logistics carrier; consignment in transit to retail store.',
+        });
+      }
+
+      // Milestone 5: Delivered
+      if (uiStatus === 'Delivered') {
+        timeline.push({
+          status: 'Delivered',
+          date: expectedDeliveryDate || orderCreatedDate,
+          note: 'Consignment successfully delivered to retail premises; local inventory updated.',
+        });
+      }
+
+      // Cancellation / Rejection Milestones
+      if (uiStatus === 'Cancelled') {
+        timeline.push({
+          status: 'Cancelled',
+          date: safeFormatDate(o.updated_at) || orderCreatedDate,
+          note: 'Order processing cancelled by authorized user.',
+        });
+      } else if (uiStatus === 'Rejected') {
+        timeline.push({
+          status: 'Rejected',
+          date: safeFormatDate(o.updated_at) || orderCreatedDate,
+          note: 'Order fulfillment rejected due to warehouse stock constraints.',
+        });
+      }
+
+      const orderPaddedId = o.order_id < 100 ? `0${o.order_id}` : `${o.order_id}`;
+
       return {
         id: o.order_id,
         orderId: o.order_id,
-        orderNumber: `RO-0${o.order_id}`,
+        orderNumber: `RO-${orderPaddedId}`,
         shopId: o.shop_id,
-        destinationWarehouseName: 'Apex Central Logistics Hub',
-        orderDate: new Date(o.order_date).toLocaleString(),
+        shopName: o.shop_name || 'Retail Store',
+        destinationWarehouseId: o.preferred_warehouse_id || null,
+        destinationWarehouseName: o.preferred_warehouse_name || (o.preferred_warehouse_id ? `Warehouse #${o.preferred_warehouse_id}` : 'Assigned Fulfillment Hub'),
+        orderDate: orderCreatedDate,
+        expectedDelivery: expectedDeliveryDate || 'Standard 3-5 Business Days',
         status: uiStatus,
         paymentStatus: 'Credit Terms (15 Days)',
         priority: 'Normal',
@@ -384,21 +549,15 @@ export const shopService = {
         items,
         totalRequestedUnits: totalRequested,
         totalAllocatedUnits: totalAllocated,
-        totalAmount: Number(o.total_amount),
-        timeline: [
-          {
-            status: uiStatus,
-            date: new Date(o.order_date).toLocaleString(),
-            note: `Order registered with status: ${o.status}`,
-          },
-        ],
+        totalAmount: Number(o.total_amount || 0),
+        timeline,
       };
     });
   },
 
   async getOrderById(orderId) {
     const orders = await this.getOrders();
-    return orders.find((o) => o.id === Number(orderId) || o.orderNumber === orderId);
+    return orders.find((o) => Number(o.id) === Number(orderId) || o.orderNumber === String(orderId));
   },
 
   async createRestockOrder(orderPayload) {
@@ -408,29 +567,75 @@ export const shopService = {
       quantity_requested: Number(i.requestedQuantity),
     }));
 
-    return api.orders.create({
+    const payload = {
       shop_id: shopId,
       items,
-    });
+    };
+    if (orderPayload.destinationWarehouseId) {
+      payload.warehouse_id = Number(orderPayload.destinationWarehouseId);
+    }
+
+    const res = await api.orders.create(payload);
+    const orderId = res?.order_id;
+    const orderPaddedId = orderId < 100 ? `0${orderId}` : `${orderId}`;
+    const mappedItems = (res?.items || []).map((it) => ({
+      id: it.order_item_id,
+      orderItemId: it.order_item_id,
+      productId: it.product_id,
+      productName: it.product_name || `Product #${it.product_id}`,
+      sku: it.sku || `SKU-${it.product_id}`,
+      requestedQuantity: Number(it.quantity_requested || 0),
+      allocatedQuantity: Number(it.quantity_allocated || 0),
+      unit: it.unit || 'Units',
+    }));
+    const totalRequestedUnits = mappedItems.reduce((s, it) => s + it.requestedQuantity, 0);
+    const rawStatus = (res?.status || 'PENDING').toUpperCase();
+    const uiStatus = rawStatus === 'PENDING' ? 'Pending' : rawStatus;
+
+    return {
+      id: orderId,
+      orderId,
+      orderNumber: `RO-${orderPaddedId}`,
+      shopId: res?.shop_id ?? shopId,
+      destinationWarehouseId: res?.preferred_warehouse_id || payload.warehouse_id || null,
+      destinationWarehouseName:
+        res?.preferred_warehouse_name ||
+        orderPayload.destinationWarehouseName ||
+        (payload.warehouse_id ? `Warehouse #${payload.warehouse_id}` : 'Assigned Fulfillment Hub'),
+      totalRequestedUnits,
+      totalAllocatedUnits: 0,
+      totalAmount: Number(res?.total_amount || 0),
+      status: uiStatus,
+      orderDate: res?.order_date ? new Date(res.order_date).toLocaleString() : new Date().toLocaleString(),
+      items: mappedItems,
+    };
   },
 
   async rerouteToAlternativeWarehouse(orderId, targetWarehouseId, targetWarehouseName) {
+    const shopId = getCurrentUserLocationId();
+    if (targetWarehouseId) {
+      await api.warehouses.setPreferred(shopId, Number(targetWarehouseId));
+    }
     return this.getOrders();
   },
 
   // --- Demand Forecast ---
-  async getForecastData(modelPreference = 'AUTO') {
+  async getForecastData(modelPreference = 'AUTO', periodDays = 7) {
     const shopId = getCurrentUserLocationId();
+    const days = Number(periodDays) || 7;
     const [forecasts, products, salesList, inventoryList] = await Promise.all([
       api.forecasts.list({ shop_id: shopId, limit: 100 }).catch(() => []),
       this.getProducts().catch(() => []),
-      api.sales.list({ limit: 100 }).catch(() => []),
+      api.sales.list({ shop_id: shopId, limit: 100 }).catch(() => []),
       shopId ? api.inventory.listByLocation(shopId, { limit: 100 }).catch(() => []) : [],
     ]);
 
+    // Forecasts are sorted newest-first; keep only the latest record per product_id
     const forecastMap = new Map();
     for (const f of forecasts || []) {
-      forecastMap.set(f.product_id, f);
+      if (!forecastMap.has(f.product_id)) {
+        forecastMap.set(f.product_id, f);
+      }
     }
 
     const invMap = new Map();
@@ -438,60 +643,101 @@ export const shopService = {
       invMap.set(inv.product_id, inv);
     }
 
-    // Build historical sales aggregation by date for Recharts
-    const salesByDay = new Map();
-    const now = new Date();
-    for (let i = 6; i >= 0; i--) {
-      const d = new Date(now);
-      d.setDate(d.getDate() - i);
-      const dayStr = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-      salesByDay.set(dayStr, 0);
-    }
-
-    for (const s of salesList || []) {
-      const d = s.sale_date || s.created_at;
-      if (d) {
-        const dayStr = new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-        if (salesByDay.has(dayStr)) {
-          const qty = (s.items || []).reduce((acc, it) => acc + Number(it.quantity || 1), 0);
-          salesByDay.set(dayStr, salesByDay.get(dayStr) + qty);
+    // Aggregate completed sales per product & per day; anchor window to latest sale date if trailing window has no sales
+    const completedSales = (salesList || []).filter((s) => (s.status || 'COMPLETED').toUpperCase() === 'COMPLETED');
+    const productSalesQty = new Map();
+    let latestSaleTs = null;
+    for (const s of completedSales) {
+      const rawDate = s.sale_date || s.created_at;
+      if (rawDate) {
+        const dt = new Date(rawDate);
+        if (!isNaN(dt.getTime()) && (latestSaleTs === null || dt > latestSaleTs)) {
+          latestSaleTs = dt;
         }
+      }
+      for (const it of s.items || []) {
+        productSalesQty.set(it.product_id, (productSalesQty.get(it.product_id) || 0) + Number(it.quantity || 0));
       }
     }
 
-    const totalForecastDaily = (forecasts || []).reduce(
-      (acc, f) => acc + (f.predicted_daily_demand ? Number(f.predicted_daily_demand) : (Number(f.forecasted_demand) / 30)),
-      0
-    );
-    const avgHistorical = Array.from(salesByDay.values()).reduce((a, b) => a + b, 0) / Math.max(1, salesByDay.size);
+    const buildWindow = (anchorDate) => {
+      const map = new Map();
+      for (let i = days - 1; i >= 0; i--) {
+        const d = new Date(anchorDate);
+        d.setDate(d.getDate() - i);
+        const key = d.toISOString().slice(0, 10);
+        const label = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+        map.set(key, { label, qty: 0 });
+      }
+      let totalInWindow = 0;
+      for (const s of completedSales) {
+        const rawDate = s.sale_date || s.created_at;
+        if (!rawDate) continue;
+        const dt = new Date(rawDate);
+        if (isNaN(dt.getTime())) continue;
+        const key = dt.toISOString().slice(0, 10);
+        if (map.has(key)) {
+          const qty = (s.items || []).reduce((acc, it) => acc + Number(it.quantity || 1), 0);
+          map.get(key).qty += qty;
+          totalInWindow += qty;
+        }
+      }
+      return { map, totalInWindow };
+    };
 
-    const hasReliableData = totalForecastDaily > 0 || avgHistorical > 0;
-    const forecastBaseline = totalForecastDaily > 0 ? totalForecastDaily : Math.round(avgHistorical);
+    let { map: salesByDay, totalInWindow } = buildWindow(new Date());
+    if (totalInWindow === 0 && latestSaleTs !== null) {
+      ({ map: salesByDay, totalInWindow } = buildWindow(latestSaleTs));
+    }
 
-    const historicalVsForecast = Array.from(salesByDay.entries()).map(([dateStr, histQty]) => ({
-      date: dateStr,
-      historical: histQty,
-      forecast: hasReliableData ? Math.max(0, Math.round(forecastBaseline)) : 0,
+    const latestForecasts = Array.from(forecastMap.values());
+    const totalForecastDaily = latestForecasts.reduce((acc, f) => {
+      const horizon = Number(f.forecast_horizon_days || 30);
+      const daily = f.predicted_daily_demand !== undefined && f.predicted_daily_demand !== null
+        ? Number(f.predicted_daily_demand)
+        : (Number(f.forecasted_demand || 0) / Math.max(1, horizon));
+      return acc + (Number.isFinite(daily) ? daily : 0);
+    }, 0);
+    const avgHistorical = totalInWindow / Math.max(1, days);
+
+    const hasReliableData = totalForecastDaily > 0 || totalInWindow > 0;
+    const forecastBaseline = totalForecastDaily > 0 ? totalForecastDaily : avgHistorical;
+
+    const historicalVsForecast = Array.from(salesByDay.values()).map(({ label, qty }) => ({
+      date: label,
+      historical: Math.round(qty * 100) / 100,
+      forecast: hasReliableData ? Math.max(0, Math.round(forecastBaseline * 10) / 10) : 0,
     }));
-
 
     const items = products.map((p) => {
       const f = forecastMap.get(p.id);
       const inv = invMap.get(p.id);
-      const currentStock = inv ? Number(inv.available_quantity) : Number(p.minThreshold || 20);
-      const dailyDemand = f?.predicted_daily_demand ? Number(f.predicted_daily_demand) : Math.max(1, Number(f?.forecasted_demand || 30) / 30);
-      const daysUntilStockout = dailyDemand > 0 ? Math.floor(currentStock / dailyDemand) : 99;
+      const currentStock = inv ? Number(inv.available_quantity) : 0;
+      const horizon = Number(f?.forecast_horizon_days || 30);
+      const histProductQty = productSalesQty.get(p.id) || 0;
+      const fallbackDaily = histProductQty > 0 ? histProductQty / 30 : 0;
+      const dailyDemand = f?.predicted_daily_demand !== undefined && f?.predicted_daily_demand !== null
+        ? Number(f.predicted_daily_demand)
+        : (f?.forecasted_demand !== undefined ? Number(f.forecasted_demand) / Math.max(1, horizon) : fallbackDaily);
+      const safeDaily = Number.isFinite(dailyDemand) && dailyDemand > 0 ? dailyDemand : 0;
+      const daysUntilStockout = safeDaily > 0 ? Math.min(999, Math.floor(currentStock / safeDaily)) : (currentStock > 0 ? 99 : 0);
 
-      const demand7d = Math.round(dailyDemand * 7);
-      const demand14d = Math.round(dailyDemand * 14);
-      const demand30d = f ? Math.round(Number(f.forecasted_demand)) : Math.round(dailyDemand * 30);
+      const demand7d = Math.round(safeDaily * 7);
+      const demand14d = Math.round(safeDaily * 14);
+      const demand30d = f && Number(f.forecasted_demand) > 0 ? Math.round(Number(f.forecasted_demand)) : Math.round(safeDaily * 30);
 
-      const safetyStock = Math.round(Number(p.minThreshold || 20) * 0.5);
-      const recommendedReorder = f?.recommended_reorder_quantity
+      const safetyStock = Math.round(Number(p.minThreshold || 20));
+      const recommendedReorder = f?.recommended_reorder_quantity !== undefined && f?.recommended_reorder_quantity !== null
         ? Math.round(Number(f.recommended_reorder_quantity))
         : Math.max(0, demand30d + safetyStock - currentStock);
 
-      const status = f?.stock_health_status || (daysUntilStockout <= 5 ? 'LOW_STOCK' : 'HEALTHY');
+      let status = f?.stock_health_status;
+      if (!status) {
+        if (currentStock <= 0 && safeDaily > 0) status = 'STOCKOUT';
+        else if (daysUntilStockout <= 5 && safeDaily > 0) status = 'LOW_STOCK';
+        else if (safeDaily === 0 && currentStock > 0) status = 'SLOW_MOVING';
+        else status = 'HEALTHY';
+      }
 
       return {
         id: p.id,
@@ -507,12 +753,15 @@ export const shopService = {
         predictedDemand30d: demand30d,
         daysUntilStockout,
         recommendedReorder,
-        modelUsed: f?.model_used || 'AUTO',
+        modelUsed: f?.model_used || (histProductQty > 0 ? 'Historical Avg' : 'Pending'),
         stockHealthStatus: status,
-        isSlowMoving: status === 'SLOW_MOVING' || daysUntilStockout > 40,
-        seasonalFactor: f?.model_used ? `${f.model_used} Moving Avg` : 'Standard Run-Rate',
+        isSlowMoving: status === 'SLOW_MOVING' || (safeDaily > 0 && daysUntilStockout > 40),
+        seasonalFactor: f?.model_used || 'Standard Run-Rate',
       };
     });
+
+    // Show products that have forecasts or stock/sales first
+    items.sort((a, b) => (b.predictedDemand30d - a.predictedDemand30d) || (b.currentStock - a.currentStock));
 
     return { products: items, historicalVsForecast, hasReliableData };
   },
@@ -592,6 +841,7 @@ export const shopService = {
 
   async getSettings() {
     const profile = await api.auth.getMe().catch(() => null);
+    const userId = profile?.user_id || 'default';
     const shopId = getCurrentUserLocationId();
     const location = shopId ? await api.locations.getById(shopId).catch(() => null) : null;
     let stored = {};

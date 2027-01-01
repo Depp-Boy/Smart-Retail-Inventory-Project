@@ -75,8 +75,29 @@ export default function WarehouseProducts() {
       setAddOpen(false);
       setForm(EMPTY_FORM);
       toast.success("Product added to warehouse catalogue.");
-    } catch { toast.error("Failed to add product."); }
-    finally { setSaving(false); }
+    } catch (err) {
+      toast.error(err?.detail || err?.message || "Failed to add product.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleEdit = async (e) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      const updated = await warehouseService.updateProduct(editItem.productId || editItem.id, {
+        ...form,
+        basePrice: Number(form.basePrice),
+      });
+      setProducts((p) => p.map((prod) => Number(prod.id) === Number(updated.id) ? updated : prod));
+      setEditItem(null);
+      toast.success(`Product "${updated.name}" updated.`);
+    } catch (err) {
+      toast.error(err?.detail || err?.message || "Failed to update product.");
+    } finally {
+      setSaving(false);
+    }
   };
 
   const columns = [
@@ -114,6 +135,18 @@ export default function WarehouseProducts() {
         searchKeys={["name", "sku", "category", "brand"]}
         loading={loading}
         emptyMessage="No products found."
+        actions={(row) => (
+          <button
+            onClick={() => {
+              setEditItem(row);
+              setForm({ ...row });
+            }}
+            title="Edit Product"
+            className="text-blue-600 hover:text-blue-800 p-1 rounded"
+          >
+            <Edit2 className="w-4 h-4" />
+          </button>
+        )}
       />
 
       <Modal isOpen={addOpen} onClose={() => setAddOpen(false)} title="Add Product to Catalogue" size="lg">
@@ -122,7 +155,7 @@ export default function WarehouseProducts() {
 
       {editItem && (
         <Modal isOpen onClose={() => setEditItem(null)} title={`Edit — ${editItem.name}`} size="lg">
-          <ProductForm form={form} setForm={setForm} onSubmit={(e) => { e.preventDefault(); setEditItem(null); toast.info("Product update (demo mode)."); }} loading={saving} isEdit />
+          <ProductForm form={form} setForm={setForm} onSubmit={handleEdit} loading={saving} isEdit />
         </Modal>
       )}
     </div>

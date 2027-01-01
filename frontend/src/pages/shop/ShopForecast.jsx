@@ -48,10 +48,12 @@ export default function ShopForecast() {
   const [historyDays, setHistoryDays] = useState(30);
   const [generating, setGenerating] = useState(false);
 
-  async function loadData() {
+  async function loadData(periodOverride) {
+    const activePeriod = periodOverride || forecastPeriod;
+    const days = activePeriod === '30d' ? 30 : activePeriod === '14d' ? 14 : 7;
     try {
       setLoading(true);
-      const data = await shopService.getForecastData(selectedModel);
+      const data = await shopService.getForecastData(selectedModel, days);
       // Map chart keys to guarantee Recharts compatibility
       const mappedSeries = (data.historicalVsForecast || []).map((pt) => ({
         period: pt.date || pt.period,
@@ -75,8 +77,8 @@ export default function ShopForecast() {
   }
 
   useEffect(() => {
-    loadData();
-  }, []);
+    loadData(forecastPeriod);
+  }, [forecastPeriod]);
 
   const handleGenerate = async (e) => {
     e.preventDefault();

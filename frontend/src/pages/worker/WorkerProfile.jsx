@@ -1,5 +1,5 @@
 ﻿import { useState, useEffect } from "react";
-import { User, Phone, Mail, Briefcase, Calendar, Star } from "lucide-react";
+import { User, Phone, Mail, Briefcase, Calendar, Star, Building2, MapPin } from "lucide-react";
 import { workerService } from "../../services/workerService";
 import PageHeader from "../../components/ui/PageHeader";
 import { Card } from "../../components/ui/Card";
@@ -65,8 +65,10 @@ export default function WorkerProfile() {
               </div>
               <div className="text-center bg-yellow-50 rounded-xl px-5 py-3">
                 <div className="flex items-center gap-1 justify-center">
-                  <p className="text-2xl font-bold text-yellow-700">{profile.rating}</p>
-                  <Star className="w-4 h-4 text-yellow-500 fill-yellow-500" />
+                  <p className="text-2xl font-bold text-yellow-700">{profile.rating ?? "—"}</p>
+                  {profile.rating && profile.rating !== "—" && (
+                    <Star className="w-4 h-4 text-yellow-500 fill-yellow-500" />
+                  )}
                 </div>
                 <p className="text-xs text-gray-500">Rating</p>
               </div>
@@ -79,8 +81,10 @@ export default function WorkerProfile() {
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <ProfileField icon={Phone} label="Phone Number" value={profile.phone} />
         <ProfileField icon={Mail} label="Email Address" value={profile.email} />
+        <ProfileField icon={Building2} label="Assigned Warehouse" value={profile.warehouseName} />
+        <ProfileField icon={MapPin} label="Assigned Zone" value={profile.assignedZone} />
         <ProfileField icon={Briefcase} label="Assigned Shift" value={profile.shift} />
-        <ProfileField icon={Calendar} label="Joining Date" value={profile.joiningDate} />
+        <ProfileField icon={Calendar} label="Active Since" value={profile.joiningDate} />
         <ProfileField icon={User} label="Worker Code" value={profile.workerCode} />
       </div>
 

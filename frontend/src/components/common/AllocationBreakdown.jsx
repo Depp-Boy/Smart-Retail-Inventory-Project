@@ -140,10 +140,10 @@ export default function AllocationBreakdown({
             >
               <option value="" disabled>Select Alternative Warehouse...</option>
               {warehousesList
-                .filter((w) => w.id !== order.destinationWarehouseId)
+                .filter((w) => Number(w.id) !== Number(order.destinationWarehouseId))
                 .map((w) => (
                   <option key={w.id} value={w.id}>
-                    {w.name} ({w.distanceKm} km · {w.dispatchSpeed})
+                    {w.name} ({w.distanceKm ?? '—'} km · {w.dispatchSpeed || w.leadTime || 'Next Day'})
                   </option>
                 ))}
             </select>
@@ -153,8 +153,10 @@ export default function AllocationBreakdown({
               onClick={() => {
                 const el = document.getElementById('alternative-wh-select');
                 if (el && el.value) {
-                  const targetWh = warehousesList.find((w) => w.id === el.value);
-                  onRerouteAlternative(order.id, targetWh.id, targetWh.name);
+                  const targetWh = warehousesList.find((w) => Number(w.id) === Number(el.value));
+                  if (targetWh) {
+                    onRerouteAlternative(order.id, targetWh.id, targetWh.name);
+                  }
                 }
               }}
             >

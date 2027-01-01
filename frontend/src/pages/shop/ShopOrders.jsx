@@ -88,7 +88,7 @@ export default function ShopOrders() {
     );
   };
 
-  const selectedWarehouse = warehouses.find((w) => w.id === selectedWarehouseId);
+  const selectedWarehouse = warehouses.find((w) => Number(w.id) === Number(selectedWarehouseId));
   const totalItemsCount = orderItems.length;
   const totalRequestedUnits = orderItems.reduce((s, i) => s + (i.requestedQuantity || 0), 0);
   const estimatedOrderCost = orderItems.reduce((s, i) => s + ((i.requestedQuantity || 0) * (i.unitPrice || 0)), 0);
@@ -117,7 +117,7 @@ export default function ShopOrders() {
       toast.success(`Restock order ${newOrder.orderNumber} successfully submitted!`);
       loadData();
     } catch (err) {
-      toast.error('Failed to submit restock order.');
+      toast.error(err?.detail || err?.message || 'Failed to submit restock order.');
     }
   };
 

@@ -78,14 +78,16 @@ export default function ShopInventory() {
     if (!activeItem) return;
     try {
       await shopService.updateInventoryItem(activeItem.id, {
-        quantity: editQuantity,
-        reorderThreshold: editThreshold,
+        productId: activeItem.productId,
+        quantity: Number(editQuantity),
+        previousQuantity: Number(activeItem.quantity),
+        reorderThreshold: Number(editThreshold),
       });
       toast.success(`Inventory for ${activeItem.productName} updated.`);
       setEditModalOpen(false);
       loadInventory();
     } catch (err) {
-      toast.error('Failed to update inventory.');
+      toast.error(err?.detail || err?.message || 'Failed to update inventory.');
     }
   };
 

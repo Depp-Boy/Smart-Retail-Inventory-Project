@@ -34,7 +34,7 @@ export default function WarehouseCard({
                 {warehouse.name}
               </h3>
               <p className="text-[11px] font-mono text-gray-400">
-                Code: {warehouse.code}
+                Code: {warehouse.code || `WH-${warehouse.id}`}
               </p>
             </div>
           </div>
@@ -58,9 +58,9 @@ export default function WarehouseCard({
           </p>
           <div className="flex items-center gap-3 pt-1 text-[11px] text-gray-500">
             <span className="font-semibold text-gray-800 bg-gray-100 px-2 py-0.5 rounded">
-              📍 {warehouse.distanceKm} km away
+              📍 {warehouse.distanceKm != null ? `${warehouse.distanceKm} km away` : (warehouse.distance || 'Regional Hub')}
             </span>
-            <span>⚡ {warehouse.dispatchSpeed}</span>
+            <span>⚡ {warehouse.dispatchSpeed || warehouse.leadTime || 'Next Day'}</span>
           </div>
         </div>
 
@@ -70,12 +70,12 @@ export default function WarehouseCard({
             Categories Stocked
           </p>
           <div className="flex flex-wrap gap-1">
-            {warehouse.categoriesHandled?.slice(0, 3).map((cat) => (
+            {(warehouse.categoriesHandled || []).slice(0, 3).map((cat) => (
               <span key={cat} className="text-[10px] bg-gray-100 text-gray-700 px-2 py-0.5 rounded">
                 {cat}
               </span>
             ))}
-            {warehouse.categoriesHandled?.length > 3 && (
+            {(warehouse.categoriesHandled || []).length > 3 && (
               <span className="text-[10px] bg-gray-100 text-gray-500 px-1.5 py-0.5 rounded">
                 +{warehouse.categoriesHandled.length - 3} more
               </span>
@@ -87,7 +87,11 @@ export default function WarehouseCard({
         <div className="p-2.5 bg-gray-50 rounded-lg border border-gray-100 mb-4 space-y-1 text-xs">
           <div className="flex justify-between text-gray-600 text-[11px]">
             <span>Hub Capacity:</span>
-            <span className="font-medium text-gray-800">{warehouse.totalCapacitySqFt.toLocaleString()} sq.ft</span>
+            <span className="font-medium text-gray-800">
+              {warehouse.totalCapacitySqFt != null
+                ? `${Number(warehouse.totalCapacitySqFt).toLocaleString()} sq.ft`
+                : 'Standard Facility'}
+            </span>
           </div>
           <div className="flex justify-between text-gray-600 text-[11px]">
             <span>Status:</span>

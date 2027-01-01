@@ -124,8 +124,11 @@ export default function WorkerProcessing() {
     setSaving(true);
     try {
       const updated = await workerService.updatePickingProgress(taskId, idx, qty, isPicked);
-      setTasks((p) => p.map((t) => t.id === updated.id ? updated : t));
-    } catch { toast.error("Failed to update picking progress."); }
+      if (updated?.id) {
+        setTasks((p) => p.map((t) => t.id === updated.id ? updated : t));
+      }
+      toast.success("Picking progress saved.");
+    } catch (err) { toast.error(err?.detail || err?.message || "Failed to update picking progress."); }
     finally { setSaving(false); }
   };
 
@@ -133,11 +136,13 @@ export default function WorkerProcessing() {
     setSaving(true);
     try {
       const updated = await workerService.updatePackingChecklist(taskId, updates);
-      setTasks((p) => p.map((t) => t.id === updated.id ? updated : t));
-      if (Object.values(updated.packingChecklist || {}).every(Boolean)) {
+      if (updated?.id) {
+        setTasks((p) => p.map((t) => t.id === updated.id ? updated : t));
+      }
+      if (Object.values(updated?.packingChecklist || {}).every(Boolean)) {
         toast.success("Packing complete! Task marked as Completed.");
       }
-    } catch { toast.error("Failed to update checklist."); }
+    } catch (err) { toast.error(err?.detail || err?.message || "Failed to update checklist."); }
     finally { setSaving(false); }
   };
 

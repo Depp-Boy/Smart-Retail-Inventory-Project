@@ -16,8 +16,12 @@ class AllocationResponse(BaseModel):
     source_location_id: int
     allocated_quantity: Decimal
     status: str
+    order_id: Optional[int] = None
     product_id: Optional[int] = None
     product_name: Optional[str] = None
+    sku: Optional[str] = None
+    requested_quantity: Optional[Decimal] = None
+    shop_name: Optional[str] = None
     source_location_name: Optional[str] = None
     dispatched_quantity: Decimal = Decimal("0.00")
 

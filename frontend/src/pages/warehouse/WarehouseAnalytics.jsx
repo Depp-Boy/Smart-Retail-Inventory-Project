@@ -16,15 +16,62 @@ export default function WarehouseAnalytics() {
   const { toast } = useToast();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+
+  const fetchAnalytics = () => {
+    setLoading(true);
+    setError(null);
+    warehouseService
+      .getAnalytics()
+      .then((res) => {
+        setData(res);
+      })
+      .catch((err) => {
+        const msg = err?.message || "Failed to load warehouse analytics data.";
+        setError(msg);
+        toast.error(msg);
+      })
+      .finally(() => setLoading(false));
+  };
 
   useEffect(() => {
-    warehouseService.getAnalytics().then(setData).catch(() => toast.error("Failed to load analytics.")).finally(() => setLoading(false));
+    fetchAnalytics();
   }, []);
 
-  if (loading) return <div className="flex justify-center py-16"><LoadingSpinner size="lg" /></div>;
-  if (!data) return null;
+  if (loading) {
+    return (
+      <div className="flex flex-col items-center justify-center py-24 space-y-4">
+        <LoadingSpinner size="lg" />
+        <p className="text-sm text-gray-500">Loading warehouse analytics...</p>
+      </div>
+    );
+  }
 
-  const { metrics, monthlyThroughput, rejectionReasons } = data;
+  if (error || !data) {
+    return (
+      <div className="p-4 md:p-6 space-y-6">
+        <PageHeader title="Warehouse Analytics" subtitle="Performance metrics, throughput analysis, and fulfilment insights." />
+        <Card className="p-8 text-center max-w-lg mx-auto space-y-4 border-amber-200 bg-amber-50">
+          <Info className="w-10 h-10 text-amber-500 mx-auto" />
+          <h3 className="text-base font-semibold text-gray-900">Analytics Data Temporarily Unavailable</h3>
+          <p className="text-xs text-gray-600">
+            {error || "Unable to retrieve warehouse throughput figures. Please verify server connection and try again."}
+          </p>
+          <button
+            onClick={fetchAnalytics}
+            className="px-4 py-2 bg-blue-600 text-white rounded-lg text-xs font-semibold hover:bg-blue-700 transition"
+          >
+            Retry Loading Analytics
+          </button>
+        </Card>
+      </div>
+    );
+  }
+
+  const metrics = data?.metrics || {};
+  const monthlyThroughput = Array.isArray(data?.monthlyThroughput) ? data.monthlyThroughput : [];
+  const rejectionReasons = Array.isArray(data?.rejectionReasons) ? data.rejectionReasons : [];
+
 
   return (
     <div className="p-4 md:p-6 space-y-6">
@@ -32,11 +79,11 @@ export default function WarehouseAnalytics() {
 
       {/* KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
-        <StatCard title="Orders Received" value={metrics.totalOrdersReceived} icon={Package} color="blue" />
-        <StatCard title="Fulfilled" value={metrics.fulfilledOrders} icon={CheckCircle} color="green" />
-        <StatCard title="Fulfillment Rate" value={`${metrics.fulfillmentRate}%`} icon={TrendingUp} color="green" />
-        <StatCard title="Rejected" value={metrics.rejectedRequests} icon={XCircle} color="red" />
-        <StatCard title="Avg Turnaround" value={`${metrics.avgTurnaroundHours}h`} icon={Clock} color="blue" />
+        <StatCard title="Orders Received" value={metrics.totalOrdersReceived ?? 0} icon={Package} color="blue" />
+        <StatCard title="Fulfilled" value={metrics.fulfilledOrders ?? 0} icon={CheckCircle} color="green" />
+        <StatCard title="Fulfillment Rate" value={`${metrics.fulfillmentRate ?? 100}%`} icon={TrendingUp} color="green" />
+        <StatCard title="Rejected" value={metrics.rejectedRequests ?? 0} icon={XCircle} color="red" />
+        <StatCard title="Avg Turnaround" value={`${metrics.avgTurnaroundHours ?? 0}h`} icon={Clock} color="blue" />
         <StatCard title="Active Catalog" value={metrics.activeCatalogCount || metrics.inventoryTurnoverRate || "0 SKUs"} icon={RotateCcw} color="purple" trendLabel="catalog SKUs" />
       </div>
 
@@ -61,25 +108,35 @@ export default function WarehouseAnalytics() {
         {/* Rejection reasons */}
         <Card className="p-6">
           <h3 className="font-semibold text-gray-900 mb-4">Rejection Reasons</h3>
-          <ResponsiveContainer width="100%" height={200}>
-            <PieChart>
-              <Pie data={rejectionReasons} dataKey="count" nameKey="reason" cx="50%" cy="50%" outerRadius={80} label={({ percent }) => `${(percent * 100).toFixed(0)}%`}>
-                {rejectionReasons.map((_, i) => <Cell key={i} fill={REJECTION_COLORS[i % REJECTION_COLORS.length]} />)}
-              </Pie>
-              <Tooltip formatter={(v, n) => [v + " requests", n]} />
-            </PieChart>
-          </ResponsiveContainer>
-          <div className="mt-3 space-y-2">
-            {rejectionReasons.map((r, i) => (
-              <div key={i} className="flex items-center justify-between text-sm">
-                <div className="flex items-center gap-2">
-                  <div className="w-3 h-3 rounded-full" style={{ backgroundColor: REJECTION_COLORS[i % REJECTION_COLORS.length] }} />
-                  <span className="text-gray-700">{r.reason}</span>
-                </div>
-                <span className="font-medium text-gray-900">{r.count} ({r.percentage}%)</span>
+          {rejectionReasons.length === 0 || rejectionReasons.every(r => (r.count || 0) === 0) ? (
+            <div className="py-10 text-center text-xs text-gray-500 space-y-2">
+              <CheckCircle className="w-8 h-8 text-green-500 mx-auto" />
+              <p className="font-semibold text-gray-800 text-sm">Optimal Fulfillment</p>
+              <p className="text-gray-500">Zero order requests rejected due to stock shortages.</p>
+            </div>
+          ) : (
+            <>
+              <ResponsiveContainer width="100%" height={180}>
+                <PieChart>
+                  <Pie data={rejectionReasons} dataKey="count" nameKey="reason" cx="50%" cy="50%" outerRadius={70} label={({ percent }) => `${(percent * 100).toFixed(0)}%`}>
+                    {rejectionReasons.map((_, i) => <Cell key={i} fill={REJECTION_COLORS[i % REJECTION_COLORS.length]} />)}
+                  </Pie>
+                  <Tooltip formatter={(v, n) => [v + " requests", n]} />
+                </PieChart>
+              </ResponsiveContainer>
+              <div className="mt-3 space-y-2">
+                {rejectionReasons.map((r, i) => (
+                  <div key={i} className="flex items-center justify-between text-sm">
+                    <div className="flex items-center gap-2">
+                      <div className="w-3 h-3 rounded-full" style={{ backgroundColor: REJECTION_COLORS[i % REJECTION_COLORS.length] }} />
+                      <span className="text-gray-700">{r.reason}</span>
+                    </div>
+                    <span className="font-medium text-gray-900">{r.count} ({r.percentage}%)</span>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
+            </>
+          )}
         </Card>
       </div>
 

@@ -116,9 +116,10 @@ export function AuthProvider({ children }) {
       return {
         success: false,
         error:
-          err.message === 'Failed to fetch' || (err.name === 'TypeError' && err.message?.includes('fetch'))
-            ? 'Backend server is unreachable. Please verify that the backend is running on http://127.0.0.1:8000.'
-            : err.detail || err.message || 'Invalid email or password.',
+          err.detail ||
+          (err.message === 'Failed to fetch' || (err.name === 'TypeError' && err.message?.includes('fetch'))
+            ? 'Cannot connect to backend server. Please verify the backend is running on http://127.0.0.1:8000.'
+            : err.message || 'Invalid email or password.'),
       };
     }
   }, []);

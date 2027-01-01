@@ -746,7 +746,7 @@ class DispatchService:
         status_upper = status_filter.strip().upper() if status_filter else None
 
         if actor.role == "ADMIN":
-            query = self.db.query(Dispatch)
+            query = self.repo._base_query()
             if order_id is not None:
                 query = query.filter(Dispatch.order_id == order_id)
             if warehouse_id is not None:
@@ -766,7 +766,7 @@ class DispatchService:
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="Warehouse managers can only access dispatches belonging to their own warehouse.",
                 )
-            query = self.db.query(Dispatch).filter(Dispatch.source_location_id == actor.location_id)
+            query = self.repo._base_query().filter(Dispatch.source_location_id == actor.location_id)
             if order_id is not None:
                 query = query.filter(Dispatch.order_id == order_id)
             if status_upper:
@@ -809,7 +809,7 @@ class DispatchService:
             if not direct_dispatch_ids:
                 return []
 
-            query = self.db.query(Dispatch).filter(
+            query = self.repo._base_query().filter(
                 Dispatch.source_location_id == actor.location_id,
                 Dispatch.dispatch_id.in_(direct_dispatch_ids),
             )
@@ -838,7 +838,7 @@ class DispatchService:
                         detail="Shop owners can only access dispatches for their own shop's orders.",
                     )
             query = (
-                self.db.query(Dispatch)
+                self.repo._base_query()
                 .join(Order, Dispatch.order_id == Order.order_id)
                 .filter(Order.shop_id == actor.location_id)
             )

@@ -165,3 +165,24 @@ class ForecastRepository:
         if isinstance(earliest_dt, str):
             earliest_dt = datetime.fromisoformat(earliest_dt)
         return _to_utc_date(earliest_dt)
+
+    def get_latest_completed_sale_date(
+        self,
+        shop_id: int,
+        product_id: Optional[int] = None,
+    ) -> Optional[date]:
+        """Return the most recent COMPLETED sale date for a shop (optionally scoped to a product)."""
+        query = self.db.query(func.max(Sale.sale_date)).filter(
+            Sale.shop_id == shop_id,
+            Sale.status == "COMPLETED",
+        )
+        if product_id is not None:
+            query = query.join(SaleItem, Sale.sale_id == SaleItem.sale_id).filter(
+                SaleItem.product_id == product_id
+            )
+        latest_dt = query.scalar()
+        if latest_dt is None:
+            return None
+        if isinstance(latest_dt, str):
+            latest_dt = datetime.fromisoformat(latest_dt)
+        return _to_utc_date(latest_dt)

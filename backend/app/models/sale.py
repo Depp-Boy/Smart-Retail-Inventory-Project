@@ -33,3 +33,7 @@ class SaleItem(Base):
 
     sale = relationship("Sale", back_populates="items")
     product = relationship("Product")
+
+    @property
+    def product_name(self):
+        return self.product.product_name if self.product else None

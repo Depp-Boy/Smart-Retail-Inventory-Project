@@ -14,14 +14,58 @@ const STATUS_ICONS = {
   Expired: { icon: Clock, color: 'text-gray-400', bg: 'bg-gray-100', border: 'border-gray-200' },
 };
 
+const STATUS_NORMALIZE = {
+  PENDING: 'Pending',
+  pending: 'Pending',
+  Pending: 'Pending',
+  ACCEPTED: 'Accepted',
+  accepted: 'Accepted',
+  Accepted: 'Accepted',
+  PARTIALLY_ALLOCATED: 'Accepted',
+  'Partially Allocated': 'Accepted',
+  PARTIALLY_FULFILLED: 'Processing',
+  'Partially Fulfilled': 'Processing',
+  PROCESSING: 'Processing',
+  processing: 'Processing',
+  Processing: 'Processing',
+  PACKED: 'Processing',
+  PACKING: 'Processing',
+  ALLOCATED: 'Accepted',
+  DISPATCHED: 'Dispatched',
+  dispatched: 'Dispatched',
+  Dispatched: 'Dispatched',
+  SHIPPED: 'Dispatched',
+  IN_TRANSIT: 'Dispatched',
+  'In Transit': 'Dispatched',
+  DELIVERED: 'Delivered',
+  delivered: 'Delivered',
+  Delivered: 'Delivered',
+  FULFILLED: 'Delivered',
+  fulfilled: 'Delivered',
+  COMPLETED: 'Delivered',
+  CANCELLED: 'Cancelled',
+  cancelled: 'Cancelled',
+  Cancelled: 'Cancelled',
+  REJECTED: 'Rejected',
+  rejected: 'Rejected',
+  Rejected: 'Rejected',
+};
+
 const STANDARD_STEPS = ['Pending', 'Accepted', 'Processing', 'Dispatched', 'Delivered'];
 
-export default function OrderTimeline({ currentStatus = 'Pending', timeline = [], className = '' }) {
-  const isRejected = currentStatus === 'Rejected';
-  const isCancelled = currentStatus === 'Cancelled';
-  const isPartial = currentStatus === 'Partially Allocated';
+export default function OrderTimeline({ currentStatus, status, timeline = [], className = '' }) {
+  const activeStatus = currentStatus || status || 'Pending';
+  const normStatus =
+    STATUS_NORMALIZE[activeStatus] ||
+    (typeof activeStatus === 'string'
+      ? activeStatus.charAt(0).toUpperCase() + activeStatus.slice(1).toLowerCase()
+      : 'Pending');
 
-  const currentStepIndex = STANDARD_STEPS.indexOf(currentStatus);
+  const isRejected = normStatus === 'Rejected';
+  const isCancelled = normStatus === 'Cancelled';
+  const isPartial = normStatus === 'Partially Allocated';
+
+  const currentStepIndex = STANDARD_STEPS.indexOf(normStatus === 'Partially Allocated' ? 'Accepted' : normStatus);
 
   return (
     <div className={['space-y-6', className].join(' ')}>
@@ -32,18 +76,31 @@ export default function OrderTimeline({ currentStatus = 'Pending', timeline = []
             Fulfillment Stage
           </p>
           <div className="flex items-center justify-between relative">
+            {/* Background Track Line */}
             <div className="absolute top-4 left-6 right-6 h-0.5 bg-gray-200 -z-0" />
+            {/* Active Completed Progress Line */}
+            {currentStepIndex >= 0 && (
+              <div
+                className="absolute top-4 left-6 h-0.5 bg-green-500 transition-all duration-500 -z-0"
+                style={{
+                  width: `${Math.min(100, (currentStepIndex / (STANDARD_STEPS.length - 1)) * 100)}%`,
+                  maxWidth: 'calc(100% - 3rem)',
+                }}
+              />
+            )}
             {STANDARD_STEPS.map((step, idx) => {
               const Icon = STATUS_ICONS[step]?.icon || Clock;
               const isPast = currentStepIndex > idx || (isPartial && idx <= 1);
-              const isCurrent = currentStatus === step || (isPartial && step === 'Accepted');
+              const isCurrent = currentStepIndex === idx || (isPartial && step === 'Accepted');
 
               return (
                 <div key={step} className="flex flex-col items-center relative z-10">
                   <div
                     className={[
                       'w-8 h-8 rounded-full flex items-center justify-center transition-all border-2',
-                      isCurrent
+                      isCurrent && step === 'Delivered'
+                        ? 'bg-green-600 border-green-600 text-white shadow-md ring-4 ring-green-100'
+                        : isCurrent
                         ? 'bg-blue-600 border-blue-600 text-white shadow-md ring-4 ring-blue-100'
                         : isPast
                         ? 'bg-green-600 border-green-600 text-white'
@@ -55,7 +112,13 @@ export default function OrderTimeline({ currentStatus = 'Pending', timeline = []
                   <span
                     className={[
                       'text-[11px] sm:text-xs mt-2 font-medium text-center',
-                      isCurrent ? 'text-blue-600 font-bold' : isPast ? 'text-gray-800' : 'text-gray-400',
+                      isCurrent && step === 'Delivered'
+                        ? 'text-green-700 font-bold'
+                        : isCurrent
+                        ? 'text-blue-600 font-bold'
+                        : isPast
+                        ? 'text-gray-800'
+                        : 'text-gray-400',
                     ].join(' ')}
                   >
                     {step}
@@ -73,7 +136,7 @@ export default function OrderTimeline({ currentStatus = 'Pending', timeline = []
           <XCircle size={20} className="text-red-500 flex-shrink-0 mt-0.5" />
           <div>
             <h4 className="text-sm font-semibold text-red-900">
-              Order {currentStatus}
+              Order {normStatus}
             </h4>
             <p className="text-xs text-red-700 mt-0.5">
               This order did not progress through normal fulfillment. See logged timeline events below for details and alternative actions.
@@ -88,36 +151,41 @@ export default function OrderTimeline({ currentStatus = 'Pending', timeline = []
           Status Activity Log
         </h4>
         <div className="space-y-4 relative pl-6 before:content-[''] before:absolute before:left-2.5 before:top-2 before:bottom-2 before:w-0.5 before:bg-gray-200">
-          {timeline.map((entry, idx) => {
-            const config = STATUS_ICONS[entry.status] || STATUS_ICONS.Pending;
-            const Icon = config.icon;
+          {timeline.length === 0 ? (
+            <div className="text-xs text-gray-400 italic py-2">No milestone events recorded yet.</div>
+          ) : (
+            timeline.map((entry, idx) => {
+              const entryStatus = STATUS_NORMALIZE[entry.status] || entry.status || 'Pending';
+              const config = STATUS_ICONS[entryStatus] || STATUS_ICONS.Pending;
+              const Icon = config.icon;
 
-            return (
-              <div key={idx} className="relative">
-                <div
-                  className={[
-                    'absolute -left-6 top-0.5 w-5 h-5 rounded-full flex items-center justify-center border bg-white',
-                    config.border,
-                  ].join(' ')}
-                >
-                  <Icon size={11} className={config.color} />
-                </div>
-                <div className="bg-white p-3 rounded-lg border border-gray-100 shadow-2xs">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 mb-1">
-                    <span className={['text-xs font-semibold px-2 py-0.5 rounded-full inline-block w-fit', config.bg, config.color].join(' ')}>
-                      {entry.status}
-                    </span>
-                    <span className="text-[11px] text-gray-400 font-mono">
-                      {entry.date}
-                    </span>
+              return (
+                <div key={idx} className="relative">
+                  <div
+                    className={[
+                      'absolute -left-6 top-0.5 w-5 h-5 rounded-full flex items-center justify-center border bg-white',
+                      config.border,
+                    ].join(' ')}
+                  >
+                    <Icon size={11} className={config.color} />
                   </div>
-                  <p className="text-xs text-gray-700 leading-relaxed mt-1">
-                    {entry.note}
-                  </p>
+                  <div className="bg-white p-3 rounded-lg border border-gray-100 shadow-2xs">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 mb-1">
+                      <span className={['text-xs font-semibold px-2 py-0.5 rounded-full inline-block w-fit', config.bg, config.color].join(' ')}>
+                        {entryStatus}
+                      </span>
+                      <span className="text-[11px] text-gray-400 font-mono">
+                        {entry.date || 'Date Pending'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-gray-700 leading-relaxed mt-1">
+                      {entry.note}
+                    </p>
+                  </div>
                 </div>
-              </div>
-            );
-          })}
+              );
+            })
+          )}
         </div>
       </div>
     </div>

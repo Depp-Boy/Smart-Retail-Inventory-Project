@@ -17,6 +17,8 @@ class DispatchItemResponse(BaseModel):
     product_id: int
     quantity: Decimal
     product_name: Optional[str] = None
+    sku: Optional[str] = None
+    unit: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -47,6 +49,8 @@ class DispatchResponse(BaseModel):
     notes: Optional[str] = None
     created_at: datetime
     source_location_name: Optional[str] = None
+    shop_name: Optional[str] = None
+    shop_address: Optional[str] = None
     items: List[DispatchItemResponse] = []
 
     model_config = ConfigDict(from_attributes=True)

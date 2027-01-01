@@ -35,7 +35,9 @@ export default function ShopTracking() {
 
       // Select first order or target from URL
       if (ords.length > 0) {
-        const found = ords.find((o) => o.id === targetOrderId || o.orderNumber === targetOrderId);
+        const found = targetOrderId
+          ? ords.find((o) => Number(o.id) === Number(targetOrderId) || o.orderNumber === targetOrderId)
+          : null;
         setSelectedOrderId(found ? found.id : ords[0].id);
       }
     } catch (err) {
@@ -60,7 +62,7 @@ export default function ShopTracking() {
     }
   };
 
-  const selectedOrder = orders.find((o) => o.id === selectedOrderId);
+  const selectedOrder = orders.find((o) => Number(o.id) === Number(selectedOrderId));
 
   if (loading) {
     return (

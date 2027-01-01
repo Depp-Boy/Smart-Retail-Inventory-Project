@@ -49,11 +49,13 @@ class WarehouseService:
     def set_preferred_warehouse(self, shop_id: int, warehouse_id: int) -> ShopWarehouse:
         self._validate_shop_and_warehouse(shop_id, warehouse_id)
 
-        # Clear existing preferred
+        # Clear existing preferred across all rows for this shop (enforce strict exclusivity)
         current_links = self.sw_repo.get_links_for_shop(shop_id)
         for link in current_links:
             if link.warehouse_id != warehouse_id and link.is_preferred:
                 link.is_preferred = False
+                if link.priority <= 1:
+                    link.priority = 2
                 self.db.add(link)
 
         target = self.sw_repo.get_relationship(shop_id, warehouse_id)
@@ -66,6 +68,7 @@ class WarehouseService:
             )
         else:
             target.is_preferred = True
+            target.priority = 1
 
         return self.sw_repo.create_or_update(target)
 
