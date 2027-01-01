@@ -15,3 +15,7 @@ class Product(Base):
     cost_price = Column(Numeric(12, 2), nullable=True)
     description = Column(Text, nullable=True)
     storage_conditions = Column(Text, nullable=True)
+
+    @property
+    def name(self):
+        return self.product_name

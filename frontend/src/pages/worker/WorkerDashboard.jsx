@@ -9,6 +9,8 @@ import LoadingSpinner from "../../components/ui/LoadingSpinner";
 
 const TASK_TYPE_COLOR = {
   "Picking": "bg-blue-100 text-blue-700",
+  "Packing": "bg-purple-100 text-purple-700",
+  "Dispatch": "bg-orange-100 text-orange-700",
   "Packing & Staging": "bg-purple-100 text-purple-700",
   "Forklift Operation": "bg-orange-100 text-orange-700",
   "Inventory Audit": "bg-green-100 text-green-700",
@@ -38,7 +40,7 @@ export default function WorkerDashboard() {
   return (
     <div className="p-4 md:p-6 space-y-6">
       <div className="flex items-center justify-between flex-wrap gap-4">
-        <PageHeader title="My Dashboard" subtitle={`Good morning, ${shiftInfo.workerName}! Here is your shift overview.`} />
+        <PageHeader title="My Dashboard" subtitle={`Welcome, ${shiftInfo.workerName}! Here is your shift overview.`} />
         <button onClick={load} className="flex items-center gap-2 text-sm text-gray-600 hover:text-blue-600 border border-gray-300 hover:border-blue-400 px-3 py-1.5 rounded-lg transition-colors">
           <RefreshCw className="w-4 h-4" /> Refresh
         </button>

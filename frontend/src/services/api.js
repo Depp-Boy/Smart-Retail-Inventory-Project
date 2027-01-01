@@ -65,6 +65,7 @@ const get = (path, params) => {
 const post = (path, body) => request('POST', path, body);
 const put = (path, body) => request('PUT', path, body);
 const patch = (path, body) => request('PATCH', path, body);
+const del = (path) => request('DELETE', path);
 
 // ─── Auth ─────────────────────────────────────────────────────────────────────
 export const authApi = {
@@ -145,6 +146,8 @@ export const salesApi = {
 // ─── Orders ───────────────────────────────────────────────────────────────────
 export const ordersApi = {
   list: (params) => get('/orders', params),
+  listByWarehouse: (warehouseId, params) =>
+    get('/orders', { ...params, warehouse_id: warehouseId }),
   getById: (id) => get(`/orders/${id}`),
   create: (payload) => post('/orders', payload),
   cancel: (id) => post(`/orders/${id}/cancel`, {}),
@@ -174,6 +177,8 @@ export const reservationsApi = {
 // ─── Dispatches ───────────────────────────────────────────────────────────────
 export const dispatchesApi = {
   list: (params) => get('/dispatches', params),
+  listByWarehouse: (warehouseId, params) =>
+    get('/dispatches', { ...params, warehouse_id: warehouseId }),
   getById: (id) => get(`/dispatches/${id}`),
   create: (payload) => post('/dispatches', payload),
   updateStatus: (id, payload) => patch(`/dispatches/${id}/status`, payload),
@@ -183,6 +188,8 @@ export const dispatchesApi = {
 export const workersApi = {
   list: (params) => get('/workers', params),
   create: (payload) => post('/workers', payload),
+  update: (workerId, payload) => put(`/workers/${workerId}`, payload),
+  delete: (workerId) => del(`/workers/${workerId}`),
   listTasks: (workerId, params) => get(`/workers/${workerId}/tasks`, params),
   listWarehouseTasks: (warehouseId, params) =>
     get(`/workers/warehouse/${warehouseId}/tasks`, params),

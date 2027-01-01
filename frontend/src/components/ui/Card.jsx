@@ -44,6 +44,10 @@ export function StatCard({ title, value, icon: Icon, trend, trendLabel, color = 
   };
   const c = colors[color] || colors.blue;
 
+  const hasTrend = trend !== undefined && trend !== null && trend !== '' && Number.isFinite(Number(trend));
+  const numericTrend = hasTrend ? Number(trend) : 0;
+  const displayValue = (typeof value === 'number' && !Number.isFinite(value)) || value === 'NaN' ? '—' : value;
+
   return (
     <div className={[
       'bg-white rounded-xl border border-gray-200 p-5',
@@ -53,12 +57,16 @@ export function StatCard({ title, value, icon: Icon, trend, trendLabel, color = 
       <div className="flex items-center justify-between">
         <div>
           <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">{title}</p>
-          <p className="mt-1.5 text-2xl font-bold text-gray-900">{value}</p>
-          {trendLabel && (
-            <p className={['text-xs mt-1 font-medium', trend >= 0 ? 'text-green-600' : 'text-red-600'].join(' ')}>
-              {trend >= 0 ? '▲' : '▼'} {Math.abs(trend)}% {trendLabel}
+          <p className="mt-1.5 text-2xl font-bold text-gray-900">{displayValue}</p>
+          {hasTrend ? (
+            <p className={['text-xs mt-1 font-medium', numericTrend >= 0 ? 'text-green-600' : 'text-red-600'].join(' ')}>
+              {numericTrend >= 0 ? '▲' : '▼'} {Math.abs(numericTrend)}%{trendLabel ? ` ${trendLabel}` : ''}
             </p>
-          )}
+          ) : trendLabel ? (
+            <p className="text-xs mt-1 font-medium text-gray-500">
+              {trendLabel}
+            </p>
+          ) : null}
         </div>
         {Icon && (
           <div className={['p-3 rounded-xl', c.bg].join(' ')}>

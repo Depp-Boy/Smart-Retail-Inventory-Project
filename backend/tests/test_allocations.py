@@ -293,3 +293,50 @@ def test_cancel_allocation_releases_only_active_reservations_and_rejects_inconsi
     }
     assert res_map[r1.json()["reservation_id"]] == "CONFIRMED"
     assert res_map[r2.json()["reservation_id"]] == "RELEASED"
+
+
+def test_allocation_response_populates_product_sku_order_details(
+    client: TestClient, sample_locations, sample_product, db_session, auth_headers
+):
+    """
+    Regression Test for Bug 2:
+    Verify that list_by_warehouse and list_by_order properly populate
+    product_id, product_name, sku, order_id, requested_quantity, and shop_name,
+    preventing 'Product null' or mismatched item IDs on the frontend.
+    """
+    data = setup_order_and_warehouses(db_session, sample_locations, sample_product)
+    headers = auth_headers("manager")
+
+    # Allocate 50 units
+    alloc_res = client.post(
+        "/api/v1/allocations/",
+        headers=headers,
+        json={
+            "order_item_id": data["item"].order_item_id,
+            "source_location_id": data["wh1"].location_id,
+            "allocated_quantity": "50.00",
+            "auto_reserve": True,
+        },
+    )
+    assert alloc_res.status_code == 201
+
+    # Query warehouse allocations
+    wh_id = data["wh1"].location_id
+    list_res = client.get(f"/api/v1/allocations/warehouse/{wh_id}", headers=headers)
+    assert list_res.status_code == 200
+    allocations = list_res.json()
+    assert len(allocations) >= 1
+
+    matched = [a for a in allocations if a["order_item_id"] == data["item"].order_item_id]
+    assert len(matched) == 1
+    target = matched[0]
+
+    # Verify all entity metadata fields are correctly resolved
+    assert target["product_id"] == sample_product.product_id
+    assert target["product_name"] == sample_product.product_name
+    assert target["sku"] == sample_product.sku
+    assert target["order_id"] == data["order"].order_id
+    assert float(target["requested_quantity"]) == float(data["item"].quantity_requested)
+    assert target["shop_name"] == data["shop"].location_name
+    assert target["source_location_name"] == data["wh1"].location_name
+

@@ -15,6 +15,13 @@ class WorkerCreateRequest(BaseModel):
     )
 
 
+class WorkerUpdateRequest(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=2, max_length=255)
+    email: Optional[EmailStr] = None
+    phone: Optional[str] = Field(default=None, max_length=50)
+    location_id: Optional[int] = Field(default=None, description="Warehouse location ID (ADMIN only)")
+
+
 class WorkerTaskItemCreate(BaseModel):
     product_id: int
     quantity: Decimal = Field(..., gt=0)
@@ -27,6 +34,8 @@ class WorkerTaskItemResponse(BaseModel):
     quantity: Decimal
     completed_quantity: Decimal
     product_name: Optional[str] = None
+    sku: Optional[str] = None
+    unit: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -57,6 +66,9 @@ class WorkerTaskResponse(BaseModel):
     created_at: datetime
     completed_at: Optional[datetime] = None
     worker_name: Optional[str] = None
+    assigned_by_name: Optional[str] = None
+    order_id: Optional[int] = None
+    shop_name: Optional[str] = None
     items: List[WorkerTaskItemResponse] = []
 
     model_config = ConfigDict(from_attributes=True)

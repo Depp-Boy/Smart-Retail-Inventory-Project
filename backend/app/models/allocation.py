@@ -18,3 +18,36 @@ class OrderAllocation(Base):
     reservations = relationship("StockReservation", back_populates="allocation", cascade="all, delete-orphan")
     dispatch_items = relationship("DispatchItem", back_populates="allocation")
     tasks = relationship("WorkerTask", back_populates="allocation")
+
+    @property
+    def product_id(self):
+        return self.order_item.product_id if self.order_item else None
+
+    @property
+    def product_name(self):
+        if self.order_item and self.order_item.product:
+            return getattr(self.order_item.product, "product_name", None) or getattr(self.order_item.product, "name", None)
+        return None
+
+    @property
+    def order_id(self):
+        return self.order_item.order_id if self.order_item else None
+
+    @property
+    def sku(self):
+        return self.order_item.product.sku if self.order_item and self.order_item.product else None
+
+    @property
+    def requested_quantity(self):
+        return self.order_item.quantity_requested if self.order_item else None
+
+    @property
+    def shop_name(self):
+        if self.order_item and self.order_item.order and self.order_item.order.shop:
+            return self.order_item.order.shop.location_name
+        return None
+
+    @property
+    def source_location_name(self):
+        return self.source_location.location_name if self.source_location else None
+

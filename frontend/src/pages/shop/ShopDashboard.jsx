@@ -93,17 +93,6 @@ export default function ShopDashboard() {
         }
       />
 
-      {/* Demonstration Banner */}
-      <div className="p-3 bg-blue-50/70 border border-blue-200/60 rounded-xl text-xs text-blue-800 flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <span className="w-2 h-2 rounded-full bg-blue-500 animate-pulse" />
-          <span>
-            <strong>Demonstration Mode:</strong> Illustrative sample records simulating retail grocery inventory. Data actions are persisted locally for testing.
-          </span>
-        </div>
-        <span className="text-[11px] font-mono text-blue-600 hidden sm:inline">DBMS Mini-Project</span>
-      </div>
-
       {/* Summary Stat Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3.5 sm:gap-4">
         <StatCard

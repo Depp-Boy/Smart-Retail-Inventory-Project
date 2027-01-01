@@ -1,5 +1,5 @@
 ﻿import { useState, useEffect } from "react";
-import { CheckCircle, XCircle, AlertTriangle, ChevronDown, ChevronUp, Eye } from "lucide-react";
+import { CheckCircle, XCircle, AlertTriangle, ChevronDown, ChevronUp, RefreshCw } from "lucide-react";
 import { warehouseService } from "../../services/warehouseService";
 import { useToast } from "../../context/ToastContext";
 import PageHeader from "../../components/ui/PageHeader";
@@ -81,13 +81,21 @@ function RequestRow({ req, onAccept, onReject }) {
 }
 
 function AcceptModal({ req, onConfirm, onClose, loading }) {
-  const [items, setItems] = useState(
-    req ? req.items.map((it) => ({ ...it, allocatedQuantity: it.requestedQuantity })) : []
-  );
+  const [items, setItems] = useState([]);
   const [isPartial, setIsPartial] = useState(false);
 
+  useEffect(() => {
+    if (req?.items) {
+      setItems(req.items.map((it) => ({ ...it, allocatedQuantity: Math.max(0, it.requestedQuantity - (it.allocatedQuantity || 0)) || it.requestedQuantity })));
+      setIsPartial(false);
+    } else {
+      setItems([]);
+      setIsPartial(false);
+    }
+  }, [req]);
+
   const updateQty = (i, val) => {
-    const updated = items.map((it, idx) => idx === i ? { ...it, allocatedQuantity: Number(val) } : it);
+    const updated = items.map((it, idx) => idx === i ? { ...it, allocatedQuantity: Math.max(0, Number(val)) } : it);
     setItems(updated);
     setIsPartial(updated.some((it) => it.allocatedQuantity < it.requestedQuantity));
   };
@@ -107,10 +115,10 @@ function AcceptModal({ req, onConfirm, onClose, loading }) {
       </div>
       <div className="space-y-2">
         {items.map((it, i) => (
-          <div key={i} className="flex items-center gap-3 p-3 border border-gray-200 rounded-lg">
+          <div key={it.orderItemId || i} className="flex items-center gap-3 p-3 border border-gray-200 rounded-lg">
             <div className="flex-1 min-w-0">
               <p className="text-sm font-medium text-gray-800">{it.productName}</p>
-              <p className="text-xs text-gray-500">Requested: {it.requestedQuantity} {it.unit}</p>
+              <p className="text-xs text-gray-500 font-mono">SKU: {it.sku} · Requested: {it.requestedQuantity} {it.unit}</p>
             </div>
             <div className="flex items-center gap-2">
               <label className="text-xs text-gray-500">Allocate:</label>
@@ -146,8 +154,20 @@ export default function WarehouseRequests() {
   const [rejectReason, setRejectReason] = useState("");
   const [saving, setSaving] = useState(false);
 
+  const loadRequests = async () => {
+    setLoading(true);
+    try {
+      const list = await warehouseService.getIncomingRequests();
+      setRequests(list);
+    } catch (err) {
+      toast.error(err?.detail || err?.message || "Failed to load incoming requests.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
   useEffect(() => {
-    warehouseService.getIncomingRequests().then(setRequests).finally(() => setLoading(false));
+    loadRequests();
   }, []);
 
   const filtered = statusFilter === "All" ? requests : requests.filter((r) => r.status === statusFilter);
@@ -156,12 +176,16 @@ export default function WarehouseRequests() {
   const handleAccept = async (allocationDetails) => {
     setSaving(true);
     try {
-      const updated = await warehouseService.acceptRequest(acceptReq.id, allocationDetails);
-      setRequests((p) => p.map((r) => r.id === updated.id ? updated : r));
+      const orderNum = acceptReq.orderNumber;
+      await warehouseService.acceptRequest(acceptReq.id, allocationDetails);
       setAcceptReq(null);
-      toast.success(`Order ${acceptReq.orderNumber} ${allocationDetails.isPartial ? "partially allocated" : "accepted in full"}.`);
-    } catch { toast.error("Failed to process request."); }
-    finally { setSaving(false); }
+      await loadRequests();
+      toast.success(`Order ${orderNum} ${allocationDetails.isPartial ? "partially allocated" : "accepted and allocated in full"}.`);
+    } catch (err) {
+      toast.error(err?.detail || err?.message || "Failed to allocate stock for request.");
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleReject = async (e) => {
@@ -169,24 +193,33 @@ export default function WarehouseRequests() {
     if (!rejectReason.trim()) { toast.error("Please provide a rejection reason."); return; }
     setSaving(true);
     try {
-      const updated = await warehouseService.rejectRequest(rejectReq.id, rejectReason);
-      setRequests((p) => p.map((r) => r.id === updated.id ? updated : r));
+      const orderNum = rejectReq.orderNumber;
+      await warehouseService.rejectRequest(rejectReq.id, rejectReason);
       setRejectReq(null);
       setRejectReason("");
-      toast.success(`Order ${rejectReq.orderNumber} rejected.`);
-    } catch { toast.error("Failed to reject request."); }
-    finally { setSaving(false); }
+      await loadRequests();
+      toast.success(`Order ${orderNum} rejected.`);
+    } catch (err) {
+      toast.error(err?.detail || err?.message || "Failed to reject request.");
+    } finally {
+      setSaving(false);
+    }
   };
 
   const tabs = ["Pending", "Partially Allocated", "Accepted", "Dispatched", "Delivered", "Rejected", "All"];
 
   return (
     <div className="p-4 md:p-6 space-y-6">
-      <PageHeader
-        title="Replenishment Requests"
-        subtitle="Review and respond to incoming replenishment requests from shops."
-        badge={pendingCount > 0 ? { label: `${pendingCount} pending`, variant: "warning" } : null}
-      />
+      <div className="flex items-center justify-between flex-wrap gap-4">
+        <PageHeader
+          title="Replenishment Requests"
+          subtitle="Review and respond to incoming replenishment requests from shops."
+          badge={pendingCount > 0 ? { label: `${pendingCount} pending`, variant: "warning" } : null}
+        />
+        <Button variant="ghost" size="sm" icon={RefreshCw} onClick={loadRequests} disabled={loading}>
+          Refresh
+        </Button>
+      </div>
 
       {/* Status tabs */}
       <div className="flex flex-wrap gap-2">

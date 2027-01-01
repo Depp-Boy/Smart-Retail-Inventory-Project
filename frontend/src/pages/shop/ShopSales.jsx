@@ -14,6 +14,7 @@ export default function ShopSales() {
   const { toast } = useToast();
   const [sales, setSales] = useState([]);
   const [products, setProducts] = useState([]);
+  const [shopProfile, setShopProfile] = useState(null);
   const [loading, setLoading] = useState(true);
 
   // Modals
@@ -24,21 +25,35 @@ export default function ShopSales() {
   // Record Sale Form state
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState('UPI / QR');
+  const [paymentMethod, setPaymentMethod] = useState('UPI');
   const [saleItems, setSaleItems] = useState([
-    { productId: '', productName: '', quantity: 1, unit: 'kg', unitPrice: 0, total: 0 },
+    { productId: '', productName: '', quantity: 1, unit: 'kg', unitPrice: 0, availableStock: 0, total: 0 },
   ]);
   const [discountAmount, setDiscountAmount] = useState('0');
 
   const loadData = async () => {
     try {
       setLoading(true);
-      const [salesData, prodData] = await Promise.all([
+      const [salesData, prodData, invData, profileData] = await Promise.all([
         shopService.getSales(),
         shopService.getProducts(),
+        shopService.getInventory().catch(() => []),
+        shopService.getProfile().catch(() => null),
       ]);
+      if (profileData) setShopProfile(profileData);
+      const invMap = new Map();
+      for (const inv of invData || []) {
+        invMap.set(Number(inv.productId), Number(inv.availableQuantity ?? inv.quantity ?? 0));
+      }
+      const enrichedProducts = (prodData || [])
+        .map((p) => ({
+          ...p,
+          availableStock: invMap.has(Number(p.id)) ? invMap.get(Number(p.id)) : 0,
+        }))
+        .sort((a, b) => (b.availableStock > 0 ? 1 : 0) - (a.availableStock > 0 ? 1 : 0) || b.availableStock - a.availableStock || a.name.localeCompare(b.name));
+
       setSales(salesData);
-      setProducts(prodData);
+      setProducts(enrichedProducts);
     } catch (err) {
       console.error(err);
       toast.error('Failed to load sales history.');
@@ -55,7 +70,7 @@ export default function ShopSales() {
   const handleAddItemRow = () => {
     setSaleItems([
       ...saleItems,
-      { productId: '', productName: '', quantity: 1, unit: 'kg', unitPrice: 0, total: 0 },
+      { productId: '', productName: '', quantity: 1, unit: 'kg', unitPrice: 0, availableStock: 0, total: 0 },
     ]);
   };
 
@@ -65,17 +80,24 @@ export default function ShopSales() {
   };
 
   const handleProductSelect = (index, prodId) => {
-    const prod = products.find((p) => p.id === prodId);
-    if (!prod) return;
+    const prod = products.find((p) => Number(p.id) === Number(prodId));
+    if (!prod) {
+      const items = [...saleItems];
+      items[index] = { productId: '', productName: '', quantity: 1, unit: 'kg', unitPrice: 0, availableStock: 0, total: 0 };
+      setSaleItems(items);
+      return;
+    }
     const items = [...saleItems];
-    const qty = items[index].quantity || 1;
-    const price = prod.unitPrice || 0;
+    const maxAvail = Number(prod.availableStock || 0);
+    const qty = maxAvail > 0 ? Math.min(items[index].quantity || 1, maxAvail) : 1;
+    const price = Number(prod.unitPrice || 0);
     items[index] = {
       productId: prod.id,
       productName: prod.name,
       quantity: qty,
       unit: prod.unit,
       unitPrice: price,
+      availableStock: maxAvail,
       total: qty * price,
     };
     setSaleItems(items);
@@ -101,6 +123,25 @@ export default function ShopSales() {
       return;
     }
 
+    // Validate cumulative quantities against available shop stock
+    const qtyByProd = new Map();
+    for (const item of validItems) {
+      const pid = Number(item.productId);
+      qtyByProd.set(pid, (qtyByProd.get(pid) || 0) + Number(item.quantity));
+    }
+    for (const [pid, totalReq] of qtyByProd.entries()) {
+      const prod = products.find((p) => Number(p.id) === pid);
+      const avail = Number(prod?.availableStock || 0);
+      if (avail <= 0) {
+        toast.error(`"${prod?.name || 'Product'}" is out of stock in your shop inventory.`);
+        return;
+      }
+      if (totalReq > avail) {
+        toast.error(`Requested quantity (${totalReq}) for "${prod?.name}" exceeds available stock (${avail} ${prod?.unit || 'units'}).`);
+        return;
+      }
+    }
+
     try {
       const payload = {
         customerName: customerName || 'Walk-in Customer',
@@ -120,10 +161,10 @@ export default function ShopSales() {
       setCustomerName('');
       setCustomerPhone('');
       setDiscountAmount('0');
-      setSaleItems([{ productId: '', productName: '', quantity: 1, unit: 'kg', unitPrice: 0, total: 0 }]);
+      setSaleItems([{ productId: '', productName: '', quantity: 1, unit: 'kg', unitPrice: 0, availableStock: 0, total: 0 }]);
       loadData();
     } catch (err) {
-      toast.error('Failed to record sale.');
+      toast.error(err?.detail || err?.message || 'Failed to record sale.');
     }
   };
 
@@ -275,10 +316,10 @@ export default function ShopSales() {
               value={paymentMethod}
               onChange={(e) => setPaymentMethod(e.target.value)}
             >
-              <option value="UPI / QR">UPI / QR (PhonePe/GPay)</option>
-              <option value="Cash">Cash</option>
-              <option value="Credit Card">Credit / Debit Card</option>
-              <option value="Store Credit">Store Credit (Khata)</option>
+              <option value="UPI">UPI / QR (PhonePe/GPay)</option>
+              <option value="CASH">Cash</option>
+              <option value="CARD">Credit / Debit Card</option>
+              <option value="OTHER">Other / Store Credit</option>
             </Select>
           </div>
 
@@ -309,8 +350,8 @@ export default function ShopSales() {
                     >
                       <option value="">-- Choose Product --</option>
                       {products.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name} (₹{p.unitPrice}/{p.unit})
+                        <option key={p.id} value={String(p.id)} disabled={p.availableStock <= 0}>
+                          {p.name} (₹{p.unitPrice}/{p.unit}) — {p.availableStock > 0 ? `Stock: ${p.availableStock} ${p.unit}` : 'Out of Stock'}
                         </option>
                       ))}
                     </select>
@@ -320,6 +361,7 @@ export default function ShopSales() {
                     <input
                       type="number"
                       min="1"
+                      max={item.availableStock > 0 ? item.availableStock : undefined}
                       value={item.quantity}
                       onChange={(e) => handleQuantityChange(idx, e.target.value)}
                       placeholder="Qty"
@@ -391,8 +433,11 @@ export default function ShopSales() {
         >
           <div className="space-y-4 text-xs">
             <div className="text-center pb-3 border-b border-gray-200">
-              <h3 className="font-bold text-gray-900 text-sm">Sri Lakshmi Retail Provisions</h3>
-              <p className="text-[11px] text-gray-500">Malleshwaram, Bengaluru · GSTIN: 29AABCL1429Q1Z8</p>
+              <h3 className="font-bold text-gray-900 text-sm">{shopProfile?.shopName || 'Retail Store'}</h3>
+              <p className="text-[11px] text-gray-500">
+                {shopProfile?.address || 'Registered Retail Outlet'}
+                {shopProfile?.gstin ? ` · GSTIN: ${shopProfile.gstin}` : ''}
+              </p>
               <p className="text-[10px] text-gray-400 mt-1 font-mono">Date: {activeSale.timestamp}</p>
             </div>
 

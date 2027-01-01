@@ -442,6 +442,21 @@ class ForecastService:
                 days=history_days,
                 end_date=as_of_date,
             )
+            # Historical fallback: if no sales exist in the trailing window from today
+            # (e.g., seeded/archived historical dataset), anchor the window to the product's latest completed sale date.
+            effective_as_of = as_of_date
+            if active_days == 0:
+                latest_sale_day = self.repo.get_latest_completed_sale_date(
+                    req.shop_id, product_id=req.product_id
+                )
+                if latest_sale_day is not None and latest_sale_day < as_of_date:
+                    effective_as_of = latest_sale_day
+                    daily_series, active_days, total_sold, _ = self.repo.get_daily_sales_series(
+                        req.shop_id,
+                        req.product_id,
+                        days=history_days,
+                        end_date=effective_as_of,
+                    )
 
             daily_demand, monthly_demand, selected_model = self._compute_daily_and_monthly_demand(
                 daily_series=daily_series,
@@ -458,7 +473,7 @@ class ForecastService:
                 active_sales_days=active_days,
                 total_sold=total_sold,
                 predicted_daily_demand=daily_demand,
-                as_of_date=as_of_date,
+                as_of_date=effective_as_of,
             )
             self._ensure_stock_health_alerts(req.shop_id, product, health)
 
@@ -565,6 +580,17 @@ class ForecastService:
             days=history_days,
             end_date=as_of_date,
         )
+        effective_as_of = as_of_date
+        if active_days == 0:
+            latest_sale_day = self.repo.get_latest_completed_sale_date(shop_id, product_id=product_id)
+            if latest_sale_day is not None and latest_sale_day < as_of_date:
+                effective_as_of = latest_sale_day
+                daily_series, active_days, total_sold, _ = self.repo.get_daily_sales_series(
+                    shop_id,
+                    product_id,
+                    days=history_days,
+                    end_date=effective_as_of,
+                )
 
         # 1. Use latest persisted forecast for this period if available; otherwise compute (and persist if authorized)
         latest_fc = self.repo.get_latest(shop_id, product_id, period)
@@ -699,6 +725,17 @@ class ForecastService:
             days=history_days,
             end_date=as_of_date,
         )
+        effective_as_of = as_of_date
+        if active_days == 0:
+            latest_sale_day = self.repo.get_latest_completed_sale_date(shop_id, product_id=product_id)
+            if latest_sale_day is not None and latest_sale_day < as_of_date:
+                effective_as_of = latest_sale_day
+                daily_series, active_days, total_sold, _ = self.repo.get_daily_sales_series(
+                    shop_id,
+                    product_id,
+                    days=history_days,
+                    end_date=effective_as_of,
+                )
         predicted_daily, predicted_monthly, _ = self._compute_daily_and_monthly_demand(
             daily_series=daily_series,
             active_sales_days=active_days,

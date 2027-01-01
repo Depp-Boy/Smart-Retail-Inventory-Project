@@ -1,7 +1,11 @@
+import logging
+import os
+import re
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import SQLAlchemyError
 from app.core.config import get_settings
 from app.database.connection import check_database_connection, get_engine
 from app.services.audit_service import AuditLogService
@@ -17,7 +21,7 @@ async def lifespan(app: FastAPI):
 
     # In development mode, ensure demo accounts are automatically provisioned
     settings = get_settings()
-    if not settings.is_production:
+    if not settings.is_production and not os.environ.get("PYTEST_CURRENT_TEST"):
         try:
             from app.database.session import SessionLocal
             from app.services.auth_service import AuthService
@@ -55,6 +59,33 @@ def create_application() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    @app.exception_handler(SQLAlchemyError)
+    async def handle_database_exception(request, exc: SQLAlchemyError):
+        logger = logging.getLogger("app.database")
+        cause = exc.__cause__ or exc
+        error_type = type(cause).__name__
+        raw_msg = str(cause)
+        scrubbed = re.sub(r"://[^@]+@", "://[REDACTED]@", raw_msg)
+        logger.error("Database connection error [%s]: %s (path: %s)", error_type, scrubbed, request.url.path)
+
+        # Distinguish failure modes accurately
+        lower_msg = raw_msg.lower()
+        if "timeout" in lower_msg or "timed out" in lower_msg:
+            detail = "Database service unavailable: Connection to PostgreSQL timed out. Please check network connectivity or switch to an unrestricted network."
+        elif "authentication failed" in lower_msg or "password authentication" in lower_msg:
+            detail = "Database service error: Database authentication failed."
+        elif "could not translate host name" in lower_msg or "getaddrinfo failed" in lower_msg:
+            detail = "Database service unavailable: Could not resolve database host name."
+        elif "connection refused" in lower_msg:
+            detail = "Database service unavailable: Connection was refused by the database host."
+        else:
+            detail = "Database service is temporarily unavailable. Please try again shortly."
+
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={"detail": detail},
+        )
 
     # Root Level Endpoints
     @app.get("/", summary="Root API Information", tags=["General"])

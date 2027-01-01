@@ -57,7 +57,10 @@ export default function WarehouseDashboard() {
   return (
     <div className="p-4 md:p-6 space-y-6">
       <div className="flex items-center justify-between flex-wrap gap-4">
-        <PageHeader title="Warehouse Dashboard" subtitle="Apex Central Logistics Hub — Peenya Industrial Area, Bengaluru" />
+        <PageHeader
+          title="Warehouse Dashboard"
+          subtitle={`${data.warehouseName || "Warehouse Operations"}${data.warehouseAddress ? ` — ${data.warehouseAddress}` : ""}`}
+        />
         <button onClick={load} className="flex items-center gap-2 text-sm text-gray-600 hover:text-blue-600 border border-gray-300 hover:border-blue-400 px-3 py-1.5 rounded-lg transition-colors">
           <RefreshCw className="w-4 h-4" /> Refresh
         </button>
@@ -77,16 +80,20 @@ export default function WarehouseDashboard() {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <Card className="p-6">
           <h3 className="font-semibold text-gray-900 mb-4">Inventory Distribution by Category</h3>
-          <ResponsiveContainer width="100%" height={240}>
-            <PieChart>
-              <Pie data={data.inventoryDistribution} dataKey="value" nameKey="name" cx="50%" cy="50%" outerRadius={90} label={({ name, percent }) => `${name.split(" ")[0]}: ${(percent * 100).toFixed(0)}%`} labelLine>
-                {data.inventoryDistribution.map((entry, i) => (
-                  <Cell key={i} fill={entry.color} />
-                ))}
-              </Pie>
-              <Tooltip formatter={(v) => [v.toLocaleString() + " units", "Stock"]} />
-            </PieChart>
-          </ResponsiveContainer>
+          {data.inventoryDistribution && data.inventoryDistribution.length > 0 ? (
+            <ResponsiveContainer width="100%" height={240}>
+              <PieChart>
+                <Pie data={data.inventoryDistribution} dataKey="value" nameKey="name" cx="50%" cy="50%" outerRadius={90} label={({ name, percent }) => `${name.split(" ")[0]}: ${(percent * 100).toFixed(0)}%`} labelLine>
+                  {data.inventoryDistribution.map((entry, i) => (
+                    <Cell key={i} fill={entry.color} />
+                  ))}
+                </Pie>
+                <Tooltip formatter={(v) => [Number(v).toLocaleString() + " units", "Stock"]} />
+              </PieChart>
+            </ResponsiveContainer>
+          ) : (
+            <p className="text-sm text-gray-500 text-center py-16">No inventory categories stocked yet.</p>
+          )}
         </Card>
 
         <Card className="p-6">
